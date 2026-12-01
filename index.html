@@ -2754,7 +2754,11 @@ var IDX_EXT_NOTE = {
 var idxChart = null, emoChart = null;
 
 /* ================= 数据获取 ================= */
-function cleanPool(a){ return (a || []).filter(function(x){ return x && x.c && !/ST|退/i.test(String(x.n || '')); }); }
+/* ★ 2026-12-01 §392（用户报障「🦁 昨日龙头今日表现 龙头股同名重复」）：东财池接口同码脏行（同日同 code 出现两条）
+   原样穿过清洗 → D.prev 组内重复 → 梯队行 龙2/龙3 同名同读数；昨日家数 / 晋级率分母 / §383 昨日龙头等下游同样被污染。
+   修法 = 清洗本体按 6 位码去重（保留首条），单一真源覆盖 D.zt/zb/dt/prev、竞价昨日池、历史泵全站下游；
+   无 6 位码的行原样保留（不误杀异常形状）；keepGood / 排序 / 翻页语义零改动。 */
+function cleanPool(a){ var out = [], seen = {}; (a || []).forEach(function(x){ if(!x || !x.c || /ST|退/i.test(String(x.n || ''))) return; var mC = String(x.c).match(/(\d{6})/); var kC = mC ? mC[1] : null; if(kC){ if(seen[kC]) return; seen[kC] = 1; } out.push(x); }); return out; }
 /* ★ 2026-11-27 §384（用户报障「涨停 200 家 · 偏强 数据不对」）：pagesize 200 → 1000 + Pageindex 参数化。
    根因：2026-11-27 实测全市场涨停 417 家（东财响应 data.tc=417），原 pagesize=200 只取到第 0 页 200 行，
    「涨停 200 家」是截断值（真值 417 落「火热」档），且全站下游（情绪九维涨停家数 23% / 晋级率分母 /
@@ -51609,6 +51613,60 @@ function tdSecSortRows(rows, k, dir, rpsMap){
     });
     return { all: all, pass: pass, weak: weak, na: na };
   }
+  /* ★ §390 策略B闸门纯函数族（2026-11-30 用户定稿；★ §394 2026-12-01 闸①改口径：60日内至少涨停2次）：
+     「60日内≥2次收盘涨停 + 3日内KDJ的J至少连续2天<10 + 换手>7% + 成交额>5亿」。
+     顶层声明（vm 单测直调、零网络零 DOM）；与 A 池闸③④共用 tdSecActiveFilter/tdSecAmtFilter 单一真源（TD_ACTIVE_RULE/TD_AMT_RULE）。
+     涨停判定 = 收盘价 ≥ 涨停价（涨停价=昨收×(1+板别限幅) 四舍五入到分，容差 0.005 元；板别按 ztLimitOf 代码段判定，不用涨幅阈值猜板）；
+     前复权日K口径，除权除息日可能漏判（与「8日最大」tdSecMaxUpN 同源同限，页脚披露）。
+     J 口径 = kdjSeries 经典参数(9,3,3)，末 jWinN=3 根内存在相邻两根 J<jMax=10（严格小于）；bars<KDJ_RULE.minBars 剔除不冒充（na）。 */
+  var TD_STRAT_B_RULE = { ztWin: 60, ztMinN: 2, jMax: 10, jStreak: 2, jWinN: 3, ztEps: 0.005 };   /* §394：ztWin 20→60、ztMinN=2（60日内≥2次收盘涨停） */
+  /* 最近 winN 根日K窗口内「收盘涨停」次数 + 最近一次距今根数（null=bars 不足无法判） */
+  function tdZtHitN(bars, winN, code, name){
+    if(!Array.isArray(bars) || bars.length < 2) return null;
+    var limS = ztLimitOf(code, name);
+    var lim = (limS === '20cm') ? 20 : ((limS === '30cm') ? 30 : ((limS === '5cm') ? 5 : 10));
+    var m = Math.min(winN, bars.length - 1), n = 0, last = null, i;
+    for(i = bars.length - 1; i >= bars.length - m; i--){
+      var prev = +bars[i - 1].c, cur = +bars[i].c;
+      if(!isFinite(prev) || !isFinite(cur) || prev <= 0) continue;
+      var limP = Math.round(prev * (1 + lim / 100) * 100) / 100;   /* 涨停价四舍五入到分（与交易所规则一致） */
+      if(cur >= limP - TD_STRAT_B_RULE.ztEps){ n++; if(last == null) last = bars.length - 1 - i; }
+    }
+    return { n: n, last: last };
+  }
+  /* 末 jWinN=3 根内是否存在相邻两根 J<10：null=bars 不足 KDJ_RULE.minBars（严格剔除）；否则 {ok, pair(窗口内0起下标), j(末根J), n}。
+     ⚠ 形状适配：klineBarsL 产出 {d,o,c,h,l,v}，kdjSeries 读 {close,high,low} —— 必须经此映射，否则 close 缺失 → RSV 恒 50 → J 恒 50。 */
+  function tdJLowPairOf(bars){
+    if(!Array.isArray(bars) || bars.length < KDJ_RULE.minBars) return null;
+    var kl = bars.map(function(b){ return { close: b.c, high: b.h, low: b.l }; });
+    var S = kdjSeries(kl), n = S.n, ok = false, pair = null, i;
+    for(i = n - TD_STRAT_B_RULE.jWinN; i <= n - 2; i++){
+      if(i < 0) continue;
+      var j1 = S.J[i], j2 = S.J[i + 1];
+      if(j1 != null && j2 != null && isFinite(j1) && isFinite(j2) &&
+         j1 < TD_STRAT_B_RULE.jMax && j2 < TD_STRAT_B_RULE.jMax){
+        ok = true; pair = [i - (n - TD_STRAT_B_RULE.jWinN), (i + 1) - (n - TD_STRAT_B_RULE.jWinN)]; break;
+      }
+    }
+    return { ok: ok, pair: pair, j: S.J[n - 1], n: n };
+  }
+  /* 闸②过滤：jB 未算出（日K样本不足）→ 严格剔除计 na（与 A 池①②日K派生闸同哲学）；jB.ok 才过 */
+  function tdStratBJFilter(rows){
+    var all = Array.isArray(rows) ? rows : [], pass = [], weak = 0, na = 0;
+    all.forEach(function(r){
+      var jg = (r && r.jB) ? r.jB : null;
+      if(jg == null){ na++; return; }
+      if(jg.ok) pass.push(r); else weak++;
+    });
+    return { all: all, pass: pass, weak: weak, na: na };
+  }
+  /* 策略B闸门组：①=入池规则（扫描期 tdZtHitN 已过滤，此处不重复）；②J连续<10 → ③换手>7% → ④成交额>5亿（③④与 A 池同尺、na 放行披露） */
+  function tdPoolGatesB(rows){
+    var f1 = tdStratBJFilter(rows || []);
+    var f3 = tdSecActiveFilter(f1.pass);
+    var f4 = tdSecAmtFilter(f3.pass);
+    return { f1: f1, f3: f3, f4: f4, pass: f4.pass };
+  }
 (function(){
   'use strict';
   var TD_BUSY = false, TD_AT = 0, TD_TIMER = null;
@@ -51979,7 +52037,21 @@ function tdSecSortRows(rows, k, dir, rpsMap){
         tdPoolPaintBody();
         return;
       }
-      if(t.id === 'tdPoolRescan'){ TD_POOLM.uniKey = ''; TD_POOLM.rows = null; tdPoolScan(); return; }
+      /* ★ §390 策略B表头排序：独立 data-poolbd-sort，与 A 池 data-poolmd-sort、成分股清单 data-secmd-sort、主表完全隔离 */
+      var pb = t.closest ? t.closest('[data-poolbd-sort]') : null;
+      if(pb){
+        var pbk = pb.getAttribute('data-poolbd-sort') || '';
+        if(TD_POOLM.sortKB === pbk){
+          if(TD_POOLM.tapB === 1){ TD_POOLM.sortDirB = -TD_POOLM.sortDirB; TD_POOLM.tapB = 2; }
+          else { TD_POOLM.sortKB = ''; TD_POOLM.sortDirB = 1; TD_POOLM.tapB = 0; }
+        } else {
+          TD_POOLM.sortKB = pbk; TD_POOLM.tapB = 1;
+          TD_POOLM.sortDirB = ({ code: 1, name: 1, sec: 1, def: 1, stage: 1 })[pbk] ? 1 : -1;
+        }
+        tdPoolPaintBody();
+        return;
+      }
+      if(t.id === 'tdPoolRescan'){ TD_POOLM.uniKey = ''; TD_POOLM.rows = null; TD_POOLM.rowsB = null; tdPoolScan(); return; }   /* ★ §390 rowsB 同清 */
     });
     sec.addEventListener('input', function(ev){
       if(ev.target && ev.target.id === 'tdSecInp') TD_SEC.draft = String(ev.target.value == null ? '' : ev.target.value);
@@ -52000,7 +52072,8 @@ function tdSecSortRows(rows, k, dir, rpsMap){
      不进防守判定、不发信号、不进钉钉；同宇宙同交易日内存缓存，页面刷新后需重扫（页脚 🔁 重扫）。 */
   var POOL_RULE = { uniMax: 6500, upMin: 7, winN: 8, batch: 6, gapMs: 30 };   /* §379：宇宙=整个A股（hs_a 全清单 ~5900 只，cap 6500 不截断；§378 的 1400 活跃池降级为回退路） */
   var TD_POOLM = { open: false, scanning: false, prog: '', uniN: 0, uniKey: '', rows: null, why: '', at: 0,
-    sortK: 'gain8', sortDir: -1, tap: 1, snapN: 0, failN: 0, fullA: null };   /* 默认按「8日最大」降序（大在前）；fullA=§379 全市场清单当日缓存 */
+    sortK: 'gain8', sortDir: -1, tap: 1, snapN: 0, failN: 0, fullA: null,   /* 默认按「8日最大」降序（大在前）；fullA=§379 全市场清单当日缓存 */
+    rowsB: null, sortKB: '', sortDirB: 1, tapB: 0 };   /* ★ §390 策略B：入池行 / 独立排序态（data-poolbd-sort，与 A 池完全隔离；默认成交额降序） */
   /* ★ §378 宇宙扩容（同步四榜实测仅 167 只：漏「8日内单日大涨、今日安静」票 → 池数严重偏小）：
      今日四榜 ∪ k10 全市场榜（D.k10：em≈180 十日涨幅降序 / fb≈1400 五路并集重排）∪ 近10日涨停池（k10ZtRows，
      K10TJ 缓存命中零请求）。D.k10 未就绪时 kick k10FbKick 异步自愈（不阻塞本扫，稍后 🔁 重扫纳入）。
@@ -52082,10 +52155,11 @@ function tdSecSortRows(rows, k, dir, rpsMap){
   }
   function tdPoolHtml(){
     var s = '🎯 候选池（整个A股 · 距今8个交易日内至少一日涨幅>7%）';
-    if(TD_POOLM.rows) s += ' — 池 ' + TD_POOLM.rows.length + ' 只 · 过闸 ' + tdPoolGates(TD_POOLM.rows).pass.length + ' 只';
+    if(TD_POOLM.rows) s += ' — A 池 ' + TD_POOLM.rows.length + ' 只 · 过闸 ' + tdPoolGates(TD_POOLM.rows).pass.length + ' 只';
+    if(TD_POOLM.rowsB) s += ' · B 池（§390 涨停超跌低J）' + TD_POOLM.rowsB.length + ' 只 · 过闸 ' + tdPoolGatesB(TD_POOLM.rowsB).pass.length + ' 只';
     s += ' · 点击展开才扫描';
     return '<details id="tdPoolMd"' + (TD_POOLM.open ? ' open' : '') + '><summary>' + s + '</summary>' +
-      '<div id="tdPoolMdBody">' + tdPoolBody() + '</div></details>';
+      '<div id="tdPoolMdBody">' + tdPoolBody() + tdPoolBodyB() + '</div></details>';
   }
   function tdPoolBody(){
     if(TD_POOLM.scanning) return '<div class="td-sec-note">候选池扫描中… ' + esc(TD_POOLM.prog) + '（宇宙 = 整个A股 ~5900 只，剔 ST/退市/北交所；全市场逐只拉日K判「8日内最大单日涨幅>7%」，预计 2~4 分钟）</div>';
@@ -52124,6 +52198,46 @@ function tdSecSortRows(rows, k, dir, rpsMap){
       ' · 与持仓/自选池无关 · 不进防守判定、不发信号、不进钉钉。';
     return h + '</tbody></table></div><div class="td-sec-note">' + foot + '</div>';
   }
+  /* ★ §390 策略B渲染体（2026-11-30 用户定稿）：与 A 池同宇宙同批日K（一次扫描双入池，零新增请求）。
+     入池B = 60日内至少两次收盘涨停（tdZtHitN，ztWin=60 + ztMinN=2，§394 口径；前复权日K口径，除权除息日可能漏判）；
+     闸② J 连续<10 为日K派生 → 缺样本严格剔除计 na 不放行（与 A 池①②闸同哲学）；
+     闸③④ 与 A 池同尺（tdSecActiveFilter/tdSecAmtFilter 单一真源，na 放行页脚披露）。
+     展示表与 A 池同一渲染器（tdSecRowHtmls），排序态独立（data-poolbd-sort）；不进防守判定、不发信号、不进钉钉。 */
+  function tdPoolBodyB(){
+    if(TD_POOLM.scanning) return '<div class="td-sec-note">策略B与 A 池同批扫描（同宇宙同日K）—— 上一节扫描完成后本节自动出结果。</div>';
+    var rows = TD_POOLM.rowsB;
+    if(!rows) return '<div class="td-sec-note">策略B未扫描 —— 展开上方候选池即与 A 池同批扫描（同宇宙同日K，零新增请求）。</div>';
+    if(!rows.length) return '<div class="td-sec-note">' + esc(TD_POOLM.why || ('全市场 ' + TD_POOLM.uniN + ' 只（剔 ST/退市/北交所）内无「60日内至少两次收盘涨停」的股票 —— 按实留白，不编造')) + '</div>';
+    var g = tdPoolGatesB(rows);
+    var shown = TD_POOLM.sortKB
+      ? tdSecSortRows(g.pass, TD_POOLM.sortKB, TD_POOLM.sortDirB, tdSecRpsMap(null))
+      : tdSecSortRows(g.pass, '', 1);   /* 默认成交额降序（与 tdSecSortRows 空键同尺） */
+    if(!shown.length){
+      /* ★ §393（2026-12-01 用户困惑闭环）：入池范围明示全市场 + 每段漏斗补「过闸 N」——
+         J过闸 2 只全过换手闸后卡在成交额≤5亿时，旧文案缺「换手>7% 过闸 2」段，读起来像 2 只凭空消失。 */
+      return '<div class="td-sec-note">策略B无过闸股票（扫描范围 = 全市场 ' + TD_POOLM.uniN + ' 只，剔 ST/退市/北交所；入池B ' + rows.length + ' 只 = 60日内至少两次收盘涨停：J过闸 ' + g.f1.pass.length + '（不满足 ' + g.f1.weak + ' / 日K样本不足剔除 ' + g.f1.na + '）→ 换手>7% 过闸 ' + g.f3.pass.length + '（≤7% ' + g.f3.weak + ' / 缺数放行 ' + g.f3.na + '）→ 成交额>5亿 过闸 ' + g.pass.length + '（≤5亿 ' + g.f4.weak + ' / 缺数放行 ' + g.f4.na + '））——按实留白，不编造。</div>';
+    }
+    function thPB(label, k){
+      var on = TD_POOLM.sortKB === k;
+      return '<th class="secmd-th' + (on ? ' on' : '') + '" data-poolbd-sort="' + k + '" title="点击排序：升 → 降 → 第三击恢复默认「成交额」降序；空值恒排尾">' + label + (on ? (TD_POOLM.sortDirB > 0 ? ' ▲' : ' ▼') : '') + '</th>';
+    }
+    var h = '<div class="td-sec-head" style="margin-top:14px"><span class="td-sec-badge auto">🎯 策略B · 涨停超跌低J（60日内≥2次涨停 + 3日内J连续2天<10 + 换手>7% + 成交额>5亿）</span></div>';
+    h += '<div class="td-sec-mwrap"><table><thead><tr>' +
+      thPB('代码','code') + thPB('名称','name') + thPB('板块','sec') + thPB('板块阶段','stage') + thPB('价格','price') + thPB('涨幅','pct') + thPB('8日最大','gain8') + thPB('成交额','amt') + thPB('量比','lb') + thPB('换手率','turn') +
+      thPB('RPS60','rps') + thPB('乖离率','b5') + thPB('生命周期','life') + thPB('SuperTrend','st') +
+      thPB('动量T/P','mom') + thPB('MA5斜率','ma5sl') + thPB('MA5','ma5') + thPB('MA20','ma20') + thPB('MA60','ma60') + thPB('防守状态','def') + thPB('四指标','s4k') +
+      thPB('卖点信号','sig') + thPB('量能/周线/资金','vol') + '</tr></thead><tbody>';
+    h += tdSecRowHtmls(shown, tdSecRpsMap(null), true).join('');
+    var foot = '漏斗B：全市场宇宙 ' + TD_POOLM.uniN + ' 只（剔 ST/退市/北交所，逐只日K判 60日内涨停）→ 入池B（60日内至少两次收盘涨停）<b>' + rows.length + '</b> 只' +
+      ' → ② 3日内J至少连续2天<10 ' + g.f1.pass.length + '（不满足 ' + g.f1.weak + ' / 日K样本不足剔除 ' + g.f1.na + '）' +
+      ' → ③ 换手>7% ' + g.f3.pass.length + '（≤7% ' + g.f3.weak + ' / 缺数放行 ' + g.f3.na + '）' +
+      ' → ④ 成交额>5亿 过闸 <b style="color:#f0453a">' + g.pass.length + '</b>（≤5亿 ' + g.f4.weak + ' / 缺数放行 ' + g.f4.na + '）' +
+      ' · 闸③④与 A 池/成分股清单同一把尺（TD_ACTIVE_RULE/TD_AMT_RULE 单一真源，na 放行只计数）' +
+      ' · 涨停判定 = 收盘价 ≥ 涨停价（涨停价=昨收×1.1/1.2 四舍五入到分，容差 0.005 元；板别按代码段 ztLimitOf 判定，不用涨幅阈值猜板；前复权日K口径，除权除息日可能漏判，与「8日最大」同源同限）' +
+      ' · J 序列 = kdjSeries(9,3,3) 经典参数，末 3 根内存在相邻两根 J<10（严格小于）；日K<12 根剔除不冒充' +
+      ' · 与持仓/自选池无关 · 不进防守判定、不发信号、不进钉钉。';
+    return h + '</tbody></table></div><div class="td-sec-note">' + foot + '</div>';
+  }
   /* §378 重构：宇宙收集异步化（tdPoolUniverseAsync）；tdStageOf 从「每宇宙行」移到「仅过闸行」——
      宇宙 1400 级时逐行 F10/datacenter 会成请求风暴；四闸（ST/均线/换手/§382 成交额）不依赖 st，只影响展示列。 */
   function tdPoolScan(){
@@ -52141,17 +52255,22 @@ function tdSecSortRows(rows, k, dir, rpsMap){
       var key = uni.length + '@' + uni[0].code + '@' + uni[uni.length - 1].code + '@' + String(D.date || '');
       if(TD_POOLM.uniKey === key && TD_POOLM.rows && TD_POOLM.done){ TD_POOLM.scanning = false; tdPoolPaintBody(); return; }   /* 并发双开缓存闸 */
       TD_POOLM.uniKey = key; TD_POOLM.uniN = uni.length;
-      TD_POOLM.rows = []; TD_POOLM.why = ''; TD_POOLM.failN = 0; TD_POOLM.snapN = 0; TD_POOLM.at = Date.now(); TD_POOLM.done = 0;
+      TD_POOLM.rows = []; TD_POOLM.rowsB = []; TD_POOLM.why = ''; TD_POOLM.failN = 0; TD_POOLM.snapN = 0; TD_POOLM.at = Date.now(); TD_POOLM.done = 0;   /* ★ §390 rowsB 同批清空 */
       tdPoolPaint();
       var i = 0, total = uni.length;
       (function step(){
         if(i >= total){
           TD_POOLM.scanning = false; TD_POOLM.done = 1;
-          TD_POOLM.prog = '已入池 ' + TD_POOLM.rows.length + ' / 宇宙 ' + total;
-          tdSecSnapFill(TD_POOLM.rows).then(function(fill){
+          TD_POOLM.prog = '已入池 A ' + TD_POOLM.rows.length + ' · B ' + (TD_POOLM.rowsB || []).length + ' / 宇宙 ' + total;
+          /* ★ §390 B 池先过闸②（J 连续<10，纯日K派生、无需快照）→ 只给②过闸行补快照（③④闸 turn/amt 输入），快照请求量最小化；A/B 同对象按 code 去重防双拉 */
+          var gB = tdPoolGatesB(TD_POOLM.rowsB || []);
+          var fillRows = [], fseen = {};
+          TD_POOLM.rows.concat(gB.f1.pass).forEach(function(r){ if(r && r.code && !fseen[r.code]){ fseen[r.code] = 1; fillRows.push(r); } });
+          tdSecSnapFill(fillRows).then(function(fill){
             TD_POOLM.snapN = (fill && fill.filled) || 0;
-            /* §381 量比末级兜底：腾讯 a49 没接住的行用扫描留底日K算 今量/5日均量（用完即清防占内存） */
-            TD_POOLM.rows.forEach(function(r){ if(r.lb == null && r.__bars) r.lb = tdSecLbBars(r.__bars); r.__bars = null; });
+            /* §381 量比末级兜底：腾讯 a49 没接住的行用扫描留底日K算 今量/5日均量（用完即清防占内存）；§390 fillRows = A 全量 ∪ B②过闸（同对象去重） */
+            fillRows.forEach(function(r){ if(r.lb == null && r.__bars) r.lb = tdSecLbBars(r.__bars); r.__bars = null; });
+            (TD_POOLM.rowsB || []).forEach(function(r){ r.__bars = null; });   /* §390 B②未过闸行也清留底（防内存滞留） */
             tdPoolPaint();   /* 整体重绘：summary 的池/过闸计数随扫描结果刷新（重建 open 态 details 触发的 toggle 由同日缓存闸直接 return，防循环） */
             if(typeof lifeQueue === 'function') lifeQueue();
             tdPoolStageFill();   /* §378：板块阶段/行业只补过闸行（原每宇宙行，1400 级宇宙下会成 F10 风暴） */
@@ -52165,10 +52284,18 @@ function tdSecSortRows(rows, k, dir, rpsMap){
             var mu = tdSecMaxUpN(bars, POOL_RULE.winN);
             r.gain8 = mu ? mu.max : null;
             r.gain8Ago = mu ? mu.ago : null;
-            if(!(r.gain8 != null && r.gain8 > POOL_RULE.upMin)) return;   /* 未入池：不浪费派生计算（缺失≠入池，>7% 严格大于） */
+            /* ★ §390/§394 策略B：60日内至少两次收盘涨停（ztWin=60 + ztMinN=2）—— 与 A 池「8日>7%」同批日K现算，零新增请求 */
+            var zB = tdZtHitN(bars, TD_STRAT_B_RULE.ztWin, r.code, r.name);
+            r.ztHitN = zB ? zB.n : null;      /* §394：原 zt20N 改名（60 日口径） */
+            r.ztHitAgo = zB ? zB.last : null;
+            var inA = (r.gain8 != null && r.gain8 > POOL_RULE.upMin);
+            var inB = (zB != null && zB.n >= TD_STRAT_B_RULE.ztMinN);   /* §394：≥2 次 */
+            if(!(inA || inB)) return;   /* 双策略都未入池：不浪费派生计算（缺失≠入池，>7%/≥1次 严格口径） */
             r.__bars = bars;   /* §381 量比日K兜底留底：腾讯 a49 兜底完成后再用（盘中日K比值略低估，收盘后等价） */
             r.__tdx = tdSecTdxBuild(r, bars, { ind: r.sec || null, theme: null, stage: null });   /* §378：st 先用榜单行业，阶段由 tdPoolStageFill 补齐 */
-            TD_POOLM.rows.push(r);
+            if(inB) r.jB = tdJLowPairOf(bars);   /* ★ §390 闸②当场算好（bars 用完即清，判定零二次依赖） */
+            if(inA) TD_POOLM.rows.push(r);
+            if(inB) TD_POOLM.rowsB.push(r);
           }).catch(function(){ r.gain8 = null; });
         })).then(function(){
           batch.forEach(function(r){ if(r.gain8 == null) TD_POOLM.failN++; });
@@ -52186,7 +52313,8 @@ function tdSecSortRows(rows, k, dir, rpsMap){
   /* ★ §378 板块阶段/行业背景补齐：只对过闸行（展示所需），batch 6 / gapMs 30；tdIndOf 自带 F10 缓存与 60s 失败缓存 */
   function tdPoolStageFill(){
     var g = tdPoolGates(TD_POOLM.rows || []);
-    var rows = g.pass.filter(function(r){ return r.__tdx && !r.__tdx.stF; });
+    var gB = tdPoolGatesB(TD_POOLM.rowsB || []);   /* ★ §390 B 池过闸行同款补齐（stF 标记天然去重 A/B 同对象） */
+    var rows = g.pass.concat(gB.pass).filter(function(r){ return r.__tdx && !r.__tdx.stF; });
     if(!rows.length || TD_POOLM.stFill) return;
     TD_POOLM.stFill = 1;
     var i = 0;
@@ -52201,7 +52329,7 @@ function tdSecSortRows(rows, k, dir, rpsMap){
     })();
   }
   function tdPoolPaintBody(){
-    var b = td$$('tdPoolMdBody'); if(b) b.innerHTML = tdPoolBody();
+    var b = td$$('tdPoolMdBody'); if(b) b.innerHTML = tdPoolBody() + tdPoolBodyB();
   }
   function tdPoolPaint(){
     var el = td$$('tdPoolBox'); if(!el) return;
@@ -53057,6 +53185,8 @@ function tdSecSortRows(rows, k, dir, rpsMap){
         /* §274 名称可点 → 生命周期工作台个股诊断（复用全局 data-wbbjump 委托 → WBB.LC_URL?code=，新标签页；落地页 ?code= 自动填框诊断） */
         '<td><b data-wbbjump="' + esc(it.code) + '" style="cursor:pointer" title="点击打开生命周期工作台个股诊断（' + esc(it.code) + '）——新标签页">' + esc(it.name) + '</b><span class="mono" style="color:#64748b"> ' + it.code + '</span></td>' +
         '<td style="font-size:11px;color:#8d99b8;white-space:nowrap" title="' + esc((it.ind || '行业未解析（f127 接口失败）') + (it.theme && it.theme !== it.ind ? '（主题键：' + it.theme + '）' : '') + '——东财 f127 二级行业，联动 7.5B 板块拐点一票否决') + '">' + esc(it.ind || '—') + '</td>' +
+        /* §391 板块阶段列挪到行业后（原表尾位置，横向滚动不可见——用户 2026-12-01 截图报障）；scHtml 见 forEach 前部 */
+        '<td>' + scHtml + '</td>' +
         '<td class="mono">' + (it.price != null ? it.price.toFixed(2) : '—') + ' ' + pctTxt + '</td>' +
         '<td class="mono" style="font-size:11px"' + (it.amt != null ? ' title="成交额 ' + it.amt.toFixed(2) + ' 亿元（腾讯快照 a[37] 万元→亿）"' : ' title="成交额未取到（腾讯快照被拦且 fqkline 无成交额字段）——按实留白"') + '>' +
           (it.amt != null ? it.amt.toFixed(2) + '<span style="color:#64748b;font-size:10px"> 亿</span>' : '<span style="color:#64748b">—</span>') + '</td>' +
@@ -53077,7 +53207,6 @@ function tdSecSortRows(rows, k, dir, rpsMap){
         '<td>' + s4kHtml + '</td>' +
         '<td>' + sigsHtml + '</td>' +
         '<td>' + volHtml + '</td>' +
-        '<td>' + scHtml + '</td>' +
         '<td class="td-act">' + esc(act || '—') + '</td>' +
         '<td><button class="td-del" type="button" data-c="' + it.code + '" data-s="' + it.src + '" title="两步确认删除：从' + (it.src === 'hold' ? '7.16 个人持仓（wb_hold_v1）' : '自选池（wb_watch_v1）') + '移除 —— 第一次点变「确认?」，6 秒内再点生效；不可撤销，另一份池不受影响">✕</button></td></tr>');
     });
@@ -53089,10 +53218,10 @@ function tdSecSortRows(rows, k, dir, rpsMap){
     var allSel = TD_KEYS.length && TD_KEYS.every(function(k){ return TD_SEL[k]; });
     var html = '<div style="overflow:auto;max-height:520px"><table><thead><tr>' +
       '<th title="勾选后点工具栏「🗑 删除选中」批量移除（持仓/自选各删各的池，不连坐）"><input type="checkbox" class="td-cball"' + (allSel ? ' checked' : '') + '></th>' +
-      thH('池', 'src') + thH('名称', 'name') + thH('行业', 'ind') + thH('现价', 'price') + thH('成交额', 'amt') + thH('量比', 'lb') + thH('换手率', 'turn') + thH('RPS', 'rps') +
+      thH('池', 'src') + thH('名称', 'name') + thH('行业', 'ind') + thH('板块阶段', 'stage') + thH('现价', 'price') + thH('成交额', 'amt') + thH('量比', 'lb') + thH('换手率', 'turn') + thH('RPS', 'rps') +
       thH('乖离率', 'b5') + thH('生命周期', 'life') + thH('SuperTrend', 'st') + thH('动量T/P', 'mom') +
       thH('MA5斜率', 'ma5sl') + thH('MA5', 'ma5') + thH('MA10', 'ma10') + thH('MA20', 'ma20') + thH('防守状态', 'def') + thH('四指标', 's4k') +
-      thH('卖点信号', 'sig') + thH('量能/周线/资金', 'vol') + thH('板块阶段', 'stage') + thH('操作（优先级自上）', 'act') +
+      thH('卖点信号', 'sig') + thH('量能/周线/资金', 'vol') + thH('操作（优先级自上）', 'act') +
       '<th>删</th></tr></thead><tbody>' +
       rows.join('') + '</tbody></table></div>' +
       '<div class="td-note">⚠ 与 7.16 四指标打分各管一半：本卡管趋势防守（均线分层 + 四类卖点 + 板块拐点）+ 四指标打分只读展示；情绪面买卖点（KDJ/VOL/冲高回吐）以 7.16 为准。' +

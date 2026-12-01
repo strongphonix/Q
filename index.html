@@ -7175,6 +7175,29 @@ function secpSeqBuild(dayKeys, histArr, todayKey, todayStage, ztMap){
     return { d: d, stage: st, zt: zt, maxLbc: (e && e.maxLbc) || 0, today: today };
   });
 };
+/* ★ §395c 纯函数：权威阶段缺失日的回溯推判（仅依据窗内家数序列，非 7.5 权威状态机判定——
+   该日无全量池数据（晋级率/高度/龙头）无法权威分类，只按家数链推一版叙事，渲染层用虚线框区分）。
+   口径：0 家=无阶段（当日无涨停不进情绪周期，断段）；缺失(null)=不推判、不重置（缺失≠0）；
+   非零链：段首（前非零日缺位）=start；上升：prev∈(ferment,accel)→accel / prev∈(diverge,rebound,ebb)→rebound / 其余→ferment；
+   持平：prev=start→confirm / 其余沿用 prev（无 prev=confirm）；回落（<prev 且未腰斩）=diverge；
+   腰斩（≤SECC_RULE.ebbZtRatio×prev）=ebb。权威日直接采信并作链上下文，绝不改写权威值。 */
+function secpRetroFill(seq){
+  var prevZt = null, prevSt = null;
+  (seq || []).forEach(function(r){
+    if(!r) return;
+    if(r.stage != null){ prevSt = r.stage; if(r.zt > 0) prevZt = r.zt; return; }
+    if(r.zt == null) return;                                    /* 缺失≠0：不推判不重置 */
+    if(r.zt === 0){ prevZt = null; prevSt = null; return; }     /* 0 家断段：下个非零=新段段首 */
+    var st;
+    if(prevZt == null) st = 'start';
+    else if(r.zt > prevZt) st = (prevSt === 'ferment' || prevSt === 'accel') ? 'accel' : ((prevSt === 'diverge' || prevSt === 'rebound' || prevSt === 'ebb') ? 'rebound' : 'ferment');
+    else if(r.zt === prevZt) st = (prevSt === 'start') ? 'confirm' : (prevSt || 'confirm');
+    else if(r.zt <= prevZt * SECC_RULE.ebbZtRatio) st = 'ebb';
+    else st = 'diverge';
+    r.retro = st; prevZt = r.zt; prevSt = st;
+  });
+  return seq;
+};
 /* 纯函数：次日阶段推演（七态转移）。入参 cur=当前（或最近已知）阶段键，f={ztNow,ztPrev,promo,leaderSt,tMax,zb}。
    返回 {stage, p, alt, why:[依据...], tone}；tone: 'buy'（🔔主升前提醒档）| 'risk'（分歧/反包/退潮=回避档）| 'flat'（观察档）。
    ★ §395b 概率口径（用户反馈「今日与推演一样多」）：单一结论信息增量为零 → 主推概率 p + 次选 alt 一起给。
@@ -7321,6 +7344,7 @@ function wtSecPhaseHtml(){
     var ts = todayStageOf(name);
     var seq = secpSeqBuild(dayKeys, hist, today, ts, null);
     seq.forEach(function(r){ r.zt = ztOf(name, r.d); });
+    try{ secpRetroFill(seq); }catch(eR395c){ }   /* ★ §395c：权威缺失日按家数链回溯推判（只写 r.retro，不碰 r.stage） */
     var prevKey = null;
     for(var i = dayKeys.length - 1; i >= 0; i--){ if(dayKeys[i] < today){ prevKey = dayKeys[i]; break; } }
     var lastStage = ts;
@@ -7353,9 +7377,12 @@ function wtSecPhaseHtml(){
   var tr = shown.map(function(r){
     var cells = r.seq.map(function(c){
       var lb = lblOf(c.stage);
+      /* ★ §395c：权威缺失但家数>0 → 回溯推判 chip（虚线框，与权威判定视觉区分） */
+      var rl = (!lb && c.retro && SECC_STAGES[c.retro]) ? SECC_STAGES[c.retro].label : null;
       /* ★ §395b：格内带当日涨停家数（用户反馈「信息不全」——原始需求即「家数 0→1→10→3→7」，只有阶段没家数=半份信息） */
       var ztLine = (c.zt == null) ? '' : '<div style="font-size:9px;line-height:1.2;color:' + (c.zt > 0 ? '#94a3b8' : '#475569') + '">' + c.zt + '家</div>';
-      if(!lb) return '<td style="color:#64748b;text-align:center" title="' + c.d + '（该日无阶段记录' + (c.zt == null ? '｜家数缺失' : '｜涨停 ' + c.zt + ' 家') + '）">—' + ztLine + '</td>';
+      if(!lb && !rl) return '<td style="color:#64748b;text-align:center" title="' + c.d + '（该日无阶段记录' + (c.zt == null ? '｜家数缺失' : '｜涨停 ' + c.zt + ' 家') + '）">—' + ztLine + '</td>';
+      if(!lb) return '<td style="text-align:center"><span class="sc-tag sc-' + c.retro + '" style="border-style:dashed;opacity:.82" title="' + esc(c.d + '｜' + rl + '（回溯推判）｜涨停 ' + (c.zt == null ? '—' : c.zt) + ' 家｜§395c：该日无权威状态机记录，仅由家数序列推得，非 7.5 权威判定') + '">' + esc(rl) + '</span>' + ztLine + '</td>';
       return '<td style="text-align:center"><span class="sc-tag sc-' + c.stage + '" title="' + esc(c.d + '｜' + lb + '｜涨停 ' + (c.zt == null ? '—' : c.zt) + ' 家') + '">' + esc(lb) + '</span>' + ztLine + '</td>';
     }).join('');
     var pl = lblOf(r.pred.stage);
@@ -7387,7 +7414,7 @@ function wtSecPhaseHtml(){
       '<td style="white-space:normal;font-size:10.5px;max-width:240px;padding:2px 6px">' + (stg ? esc(stg.short) : '—') + '</td></tr>';
   }).join('');
   var head = '<div style="font-size:11px;color:#94a3b8;margin:2px 0 6px">推演依据指标：涨停家数趋势（扩散/腰斩，阈值 SECC_RULE.ebbZtRatio）· 板块全台阶晋级率（≥' + Math.round(SECP_RULE.promoOk * 100) + '% 健康）· 昨日龙头今日状态（晋级/炸板/断板，wtPrevLeaderStat 同尺）· 连板高度 · 炸板家数；开盘后重点盯「确认/发酵档」板块的 3-4 板龙头能否晋级；'
-    + '<b style="color:#f0453a">🔔 = 推演落「确认/发酵」档（主升前窗口，提醒买在前、不在加速追高）</b>；推演输出 = 主推阶段+概率+次选分支（§395b：与今日同相时显式标「延续」；格内小字 = 当日涨停家数）；情绪推演为复盘参考层，不构成买卖信号。</div>';
+    + '<b style="color:#f0453a">🔔 = 推演落「确认/发酵」档（主升前窗口，提醒买在前、不在加速追高）</b>；推演输出 = 主推阶段+概率+次选分支（§395b：与今日同相时显式标「延续」；格内小字 = 当日涨停家数；虚线框阶段 = §395c 回溯推判：该日无权威状态机记录、仅由家数序列推得，非 7.5 权威判定）；情绪推演为复盘参考层，不构成买卖信号。</div>';
   var sumNote = (rows.length > shown.length)
     ? '<div style="font-size:11px;color:#94a3b8;margin:4px 0">另有 ' + (rows.length - shown.length) + ' 个板块超出 ' + SECP_RULE.maxRows + ' 行上限未列出（按「主升前提醒 > 今日在榜 > 今日家数 > 最近上榜日」排序截断）</div>'
     : '';

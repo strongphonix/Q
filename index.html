@@ -40470,6 +40470,113 @@ function wtPrevLeaderRowHtml() {
   return '<div class="wt-lrow" id="wtPrevLeaderRow" title="' + esc(head + '\n\n' + tips.join('\n\n')) + '">' +
     '<span class="bl">昨日龙头表现</span>' + chips.join('') + '</div>';
 }
+/* ★ 2026-12-02 §396（用户指令：「昨日龙头表现 后增加今日龙头表现」）：
+   与 §383 昨日龙头表现完全镜像的一行，只换三处：
+   ① 数据源 D.prev（昨日池）→ D.zt（今日涨停池）；② 状态三档（晋级/炸板/断板，对照今池）→
+   今日现成字段（炸板回封次数 zbc / 首封时间 fbt / 封单额 fund）——今日行成员全部在今日池内（都已封板），
+   「涨幅」≈ 涨停幅无信息量且池行无 pct 字段 → 不编数，chip 改给「N板·炸N次 / HH:MM封·封单X.X亿」；
+   ③ 着色：硬板（未炸板）= hot 红 · 炸板回封（分歧回封）= mid 黄。
+   龙头尺零第二套算法：连板降序 → 首封时间升序 → 封单额降序（与 §383 / §307 一字不差）；
+   板块闸复用 PLD_MIN_SEC（今日涨停 ≥2 家，与昨日行同闸同义，零第二套常量）；
+   行业归并 secIndOf → themeKey → '其他'（与 §383b 竞价涨停行同一套行业尺）。
+   数据源 = 今日涨停池现成字段，零额外请求；池未就绪 → null 留白（未就绪 ≠ 0，不按 0）。 */
+function wtTodayLeaderStat(){
+  var zt = (typeof D !== 'undefined' && D && D.zt) ? D.zt : null;
+  if(!zt || !zt.length) return null;
+  var groups = {}, order = [], i;
+  for(i = 0; i < zt.length; i++){
+    var x = zt[i];
+    if(x == null) continue;
+    var k = '';
+    try { k = secIndOf(x.c, x.hybk) || ''; } catch (eS) { k = ''; }
+    if(!k) k = themeKey(x.hybk || '') || '';
+    if(!k) k = '其他';
+    if(!groups[k]){ groups[k] = []; order.push(k); }
+    groups[k].push(x);
+  }
+  var out = [];
+  Object.keys(groups).forEach(function(ind){
+    var rows = groups[ind];
+    if(!rows || rows.length < PLD_MIN_SEC) return;
+    /* 龙头尺：连板降序 → 首封时间升序 → 封单额降序（§383 一字不差，不许另写） */
+    var gs = rows.slice().sort(function(a, b){
+      return (b.lbc || 1) - (a.lbc || 1) || (a.fbt || 999999) - (b.fbt || 999999) || (b.fund || 0) - (a.fund || 0);
+    });
+    var L = gs[0], c = lbCodeOf(L);
+    if(!c) return;
+    out.push({
+      ind: ind, n: rows.length,
+      lbc: (L.lbc == null ? 1 : +L.lbc),
+      fbt: (L.fbt == null ? null : +L.fbt),
+      fund: (L.fund == null ? null : +L.fund),
+      zbc: (L.zbc == null ? 0 : +L.zbc),
+      nm: String(L.n || c), c: c,
+      members: gs.map(function(m){
+        return { nm: String(m.n || lbCodeOf(m) || '—'), c: lbCodeOf(m) || '',
+          lbc: (m.lbc == null ? 1 : +m.lbc),
+          fbt: (m.fbt == null ? null : +m.fbt),
+          fund: (m.fund == null ? null : +m.fund),
+          zbc: (m.zbc == null ? 0 : +m.zbc) };
+      })
+    });
+  });
+  if(!out.length) return null;
+  /* 板块顺序：龙头连板高者优先 → 板块今日涨停家数多者优先 → 名字稳定序（刷新不移位） */
+  out.sort(function(a, b){
+    if(b.lbc !== a.lbc) return b.lbc - a.lbc;
+    if(b.n !== a.n) return b.n - a.n;
+    return a.ind < b.ind ? -1 : (a.ind > b.ind ? 1 : 0);
+  });
+  return { secs: out, n: zt.length };
+}
+function wtTodayLeaderRowHtml(){
+  var st = null;
+  try { st = wtTodayLeaderStat(); } catch (e) { st = null; }
+  if(!st){
+    return '<div class="wt-lrow" id="wtTodayLeaderRow"><span class="bl na">' +
+      '今日龙头表现 未取到（今日涨停池未就绪 · 按实留白）</span></div>';
+  }
+  var chips = [], tips = [];
+  var show = st.secs.slice(0, PLD_CHIP_MAX), rest = st.secs.slice(PLD_CHIP_MAX);
+  show.forEach(function(s){
+    var tip = '【' + s.ind + '】今日涨停 ' + s.n + ' 家 → 龙头：' + s.nm + '（' + s.c + '）\n' +
+      '龙头判定（同 §383 昨日龙头表现 / §307 板块详情卡，零第二套算法）：今日板块内连板最高（' + s.lbc + ' 板）' +
+      (s.fbt != null ? '、首封 ' + fmtFbt(s.fbt) : '') +
+      (s.fund != null ? '、封单 ' + (s.fund / 1e8).toFixed(1) + ' 亿' : '') +
+      (s.zbc > 0 ? '、炸板回封 ' + s.zbc + ' 次' : '、未炸板（硬板）') + '\n' +
+      '板块成员（按龙头尺排序）：\n' +
+      s.members.map(function(m){
+        return '· ' + m.nm + '（' + m.c + '）' + m.lbc + '板' +
+          (m.fbt != null ? ' ' + fmtFbt(m.fbt) + '封' : '') +
+          (m.zbc > 0 ? '·炸' + m.zbc + '次' : '') +
+          (m.fund != null ? '·封单' + (m.fund / 1e8).toFixed(1) + '亿' : '');
+      }).join('\n') +
+      '\n口径：仅列今日涨停 ≥' + PLD_MIN_SEC + ' 家的板块（与昨日龙头表现同闸同义）；' +
+      '龙头 = 连板降序 → 首封时间升序 → 封单额降序；池行无 pct 字段（封板股涨幅≈涨停幅）→ 不编数，读封板质量（首封/封单/炸板回封）。';
+    /* 着色：硬板（未炸板）= hot 红 · 炸板回封 = mid 黄（分歧回封，封板质量弱一档） */
+    chips.push('<span class="lt ' + (s.zbc > 0 ? 'mid' : 'hot') + '" title="' + esc(tip) + '">' +
+      '<span class="ln">' + esc(s.ind) + '·' + s.n + '家</span>' +
+      '<b>' + esc(s.nm) + '</b>' +
+      '<span class="lv">' + s.lbc + '板' + (s.zbc > 0 ? '·炸' + s.zbc + '次' : '') + '</span>' +
+      '<span class="ns">' + (s.fbt != null ? fmtFbt(s.fbt) + '封' : '封—') + (s.fund != null ? '·' + (s.fund / 1e8).toFixed(1) + '亿' : '') + '</span></span>');
+    tips.push(tip);
+  });
+  if(rest.length){
+    chips.push('<span class="lt" title="' + esc(rest.map(function(s){
+      return s.ind + '：龙头 ' + s.nm + '（' + s.lbc + '板·炸' + s.zbc + '次' + (s.fbt != null ? '·' + fmtFbt(s.fbt) + '封' : '') + '，今日 ' + s.n + ' 家涨停）';
+    }).join('\n')) + '">+' + rest.length + ' 板块</span>');
+    tips.push('另有 ' + rest.length + ' 个板块（一行放不下，明细在此）：\n' +
+      rest.map(function(s){ return '· ' + s.ind + '：' + s.nm + '（' + s.lbc + '板·炸' + s.zbc + '次）'; }).join('\n'));
+  }
+  var head = '【口径】今日龙头表现 = 今日涨停 ≥' + PLD_MIN_SEC + ' 家的板块（行业归并 secIndOf 同一把尺），' +
+    '取各板块龙头（连板最高 → 首封最早 → 封单最大）列其封板读数（首封时间 / 封单额 / 炸板回封次数）。\n' +
+    '【龙头判定】与 §383 昨日龙头表现 / §307 板块详情卡同一把尺，零第二套算法；带动性 / 题材正宗度无现成字段不量化。\n' +
+    '【数据源】今日涨停池现成字段，零额外请求；池未就绪留白（未就绪 ≠ 0）；池行无 pct 字段（封板股涨幅≈涨停幅）→ 不编数。\n' +
+    '【着色】红 = 硬板（未炸板）· 黄 = 炸板回封（分歧回封，封板质量弱一档）。\n' +
+    '今日全池 ' + st.n + ' 家 → 满足 ≥' + PLD_MIN_SEC + ' 家的板块 ' + st.secs.length + ' 个';
+  return '<div class="wt-lrow" id="wtTodayLeaderRow" title="' + esc(head + '\n\n' + tips.join('\n\n')) + '">' +
+    '<span class="bl">今日龙头表现</span>' + chips.join('') + '</div>';
+}
 /* ★ 2026-11-27 §383b（用户追加指令：「昨日龙头表现 后增加 今日集合竞价涨停的行业 股票」）。
    口径 = 今日涨停池里**首次封板时间 fbt ≤ 09:25:00**（集合竞价即封死的一字板，与 M5F_RULE.yzFbt
    「一字板：09:25:00 即封」、L12458 一字板家数统计同一把尺，零第二套算法）；
@@ -41933,6 +42040,9 @@ function wtBreadthHtml() {
      与 ⑥ 情绪周期里「涨跌家数 → 涨跌停比 → 连板梯队」的核对顺序一致。 */
   return '<div class="wt-breadth" id="wtBreadth" title="' + esc(tips.join('\n\n')) + '">' +
     '<div class="wt-brow">' + segs.join('') + '</div>' +
+    /* ★ 2026-12-02 §397：大盘主力资金净流入曲线（原始大盘读数层：广度/成交 → 资金 → 强度 → 高度；
+       探针注入口 fetcher，缺口如实显示，参考层不构成买卖信号） */
+    wtFflowRowHtml() +
     wtSurgeRowHtml() +
     /* ★ 2026-11-05 §264：赚钱效应风格（一行一胶囊，逻辑全在 title；紧随盘面强度 =
        「先看原始读数（广度→强度），再看结论（风格）」的阅读顺序） */
@@ -41942,6 +42052,9 @@ function wtBreadthHtml() {
     /* ★ 2026-11-27 §383：昨日龙头表现（用户定点位置 = 梯队晋级·实时 之前；
        先看昨日龙头的承接（钱还认不认昨天的头），再看梯队晋级率（接力强不强）） */
     wtPrevLeaderRowHtml() +
+    /* ★ 2026-12-02 §396：今日龙头表现（用户指令「昨日龙头表现 后增加今日龙头表现」；
+       昨日龙头的承接（钱还认不认昨天的头）+ 今日龙头的封板质量（谁在今天立旗），两行连读 = 龙头接力一句话） */
+    wtTodayLeaderRowHtml() +
     /* ★ 2026-11-27 §383b：竞价涨停·行业（用户追加「昨日龙头表现 后增加 今日集合竞价涨停的行业 股票」；
        昨日龙头的承接 + 今日竞价顶一字的进攻方向，两行连读 = 跨日情绪一句话） */
     wtAucZtRowHtml() +
@@ -41956,6 +42069,259 @@ function wtBreadthHtml() {
     /* ★ 2026-10-26 §216：板块五榜 Top5（涨停家数 / 涨幅 / 跌幅 / 净流入 / 净流出） */
     wtSecRankRowHtml() + '</div>';
 }
+/* ★ 2026-12-02 §397（用户指令「盘中实时监控大盘主力资金净流入」+「做成曲线图，设置合理的间隔时间」；拍板：沪深合计一枚 + 不做行业榜 + 不做钉钉推送）。
+   大盘主力资金流曲线：主通道 = 东财 push2 快照（stock/get f135 族，jsonp，30 秒轮询自采拼当日累计曲线，localStorage 按日持久化断点续拼）；
+   增强通道 = push2his fflow 分钟线（一次拉全天真分钟，2 分钟一试、连败 3 次熔断 10 分钟，连通即整日替换）。
+   口径：主力 = 超大单 + 大单（东财按单笔金额拆档）；北向资金盘中实时披露 2024-08 起已停止（无法盘中取）。
+   纪律：页面未开时段无点 → 缺口如实显示，不插值不编数；两市场任一缺失 → 合计不印（沪有深无不编半份合计）；
+   盘后停刷但保留一次「收盘快照读数」（只进读数不进曲线，title 如实标注）；复盘参考层，不构成买卖信号。
+   放置说明：本块必须位于 wtBreadthHtml 之后（§214/§219 锁定 [wtSurgeStat→wtBreadthHtml) 区间零 jsonp，勿挪回）。 */
+var FF397_KEY = 'wb_fflow_v1';
+var FF397_RULE = { pollMs: 30000, enhMs: 120000, muteMs: 600000, failMax: 3,
+  amA: 555, amB: 695, pmA: 775, pmB: 910, maxPts: 900 };   /* 555=9:15 695=11:35 775=12:55 910=15:10 */
+function ffWin397(t, day) {
+  if (day == null || day === 0 || day === 6) return null;
+  if (t >= FF397_RULE.amA && t <= FF397_RULE.amB) return 'am';
+  if (t >= FF397_RULE.pmA && t <= FF397_RULE.pmB) return 'pm';
+  return null;
+}
+function ffHm397(d) { return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); }
+function ffToday397() {
+  if (typeof D !== 'undefined' && D && D.date) return String(D.date);
+  var x = new Date();
+  return '' + x.getFullYear() + (x.getMonth() < 9 ? '0' : '') + (x.getMonth() + 1) + (x.getDate() < 10 ? '0' : '') + x.getDate();
+}
+function ffYi397(v) { return (v == null || !isFinite(v)) ? null : Math.round(v / 1e6) / 100; }
+function ffFmtYi397(v) { return (v == null || !isFinite(v)) ? '—' : ((v >= 0 ? '+' : '') + v.toFixed(1) + '亿'); }
+function ffCls397(v) { return (v == null || !isFinite(v)) ? '' : (v >= 0 ? 'up' : 'dn'); }
+/* 沪深两市场快照合计：任一市场缺失 → 该档不印（诚实：沪有深无不编半份合计）；'-' 哨兵走 isFinite 拦 */
+function ffSum397(sh, sz) {
+  var out = { main: null, xl: null, big: null, mid: null, small: null };
+  [['main', 'f137'], ['xl', 'f149'], ['big', 'f140'], ['mid', 'f143'], ['small', 'f146']].forEach(function (k) {
+    var a = sh ? sh[k[1]] : null, b = sz ? sz[k[1]] : null;
+    if (a != null && isFinite(a) && b != null && isFinite(b)) out[k[0]] = a + b;
+  });
+  return out;
+}
+/* 曲线点合并：[hhmm, 主力亿, 超大单亿]；同 hhmm 后写覆盖（30 秒轮询两点同分），升序，封顶 maxPts */
+function ffMerge397(oldPts, addPts) {
+  var m = {};
+  (oldPts || []).forEach(function (p) { if (p && p[0]) m[p[0]] = p; });
+  (addPts || []).forEach(function (p) { if (p && p[0]) m[p[0]] = p; });
+  var out = [], k;
+  for (k in m) if (m.hasOwnProperty(k)) out.push(m[k]);
+  out.sort(function (a, b) { return a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0); });
+  return out.slice(-FF397_RULE.maxPts);
+}
+function ffLoad397() {
+  try {
+    var s = JSON.parse(localStorage.getItem(FF397_KEY) || 'null');
+    if (s && String(s.d) === ffToday397()) return s;
+  } catch (eFfL) {}
+  return { d: ffToday397(), pts: [], enh: false, enhTs: 0 };
+}
+function ffSave397(s) { try { localStorage.setItem(FF397_KEY, JSON.stringify(s)); } catch (eFfS) {} }
+/* 单市场快照：f137 主力净 / f149 超大单净 / f140 大单净 / f143 中单净 / f146 小单净（元） */
+function fflowFetchOne397(secid) {
+  var url = 'https://push2.eastmoney.com/api/qt/stock/get?secid=' + secid +
+    '&fields=f43,f57,f58,f135,f136,f137,f140,f143,f146,f149&ut=b2884a393a59ad64002292a3d90cd461';
+  return jsonp(url, 'cb', 8000).then(function (r) {
+    var d = r && r.data;
+    if (!d || d.f137 == null || d.f137 === '-') throw new Error('fflow snapshot empty(' + secid + ')');
+    return d;
+  });
+}
+function fflowFetchAll397() {
+  return fflowFetchOne397('1.000001').then(function (sh) {
+    return fflowFetchOne397('0.399001').then(function (sz) { return { sh: sh, sz: sz, sum: ffSum397(sh, sz) }; });
+  });
+}
+/* 增强通道：push2his fflow 分钟线（fields2=f51,f52,f53,f54,f55,f56 → f52 主力累计 / f56 超大单累计，元）。
+   本机实测该通道间歇可达（信封通 klines 空 = 缺 ut 已补；连路断走 jsonp error）→ 连败 3 次熔断 10 分钟。 */
+function fflowEnhFetch397() {
+  var url = 'https://push2his.eastmoney.com/api/qt/stock/fflow/kline/get?lmt=0&klt=1' +
+    '&fields1=f1,f2,f3,f7&fields2=f51,f52,f53,f54,f55,f56&ut=b2884a393a59ad64002292a3d90cd461&secid=1.000001';
+  return jsonp(url, 'cb', 8000).then(function (r) {
+    var ks = (r && r.data && r.data.klines) || [];
+    if (!ks.length) throw new Error('fflow kline empty');
+    return ks.map(function (s) {
+      var c = String(s).split(','), hm = String(c[0] || '').slice(11, 16);
+      return [hm, ffYi397(parseFloat(c[1])), ffYi397(parseFloat(c[5]))];
+    }).filter(function (p) { return p[0] && p[1] != null; });
+  });
+}
+var FF397 = {
+  st: null, chart: null, fails: 0, muteUntil: 0, enhFails: 0, enhMuteUntil: 0, lastSnap: null, enhLastN: 0,
+  fetcher: null, enhFetcher: null,   /* 探针注入口；默认 fflowFetchAll397 / fflowEnhFetch397 */
+  ingest: function (sumYi, hm) {
+    if (!sumYi || sumYi.main == null || !hm) return;
+    var s = FF397.st || ffLoad397();
+    s.pts = ffMerge397(s.pts, [[hm, sumYi.main, sumYi.xl]]);
+    FF397.st = s; ffSave397(s); FF397.draw();
+  },
+  pollTick: function () {
+    var w = wtDate();
+    if (!ffWin397(w.t, w.day)) {
+      /* 盘后/盘前：一次「收盘快照读数」补漏（只进读数不进曲线，缺口纪律不破） */
+      if (!FF397.afterTried) {
+        FF397.afterTried = true;
+        var f0 = FF397.fetcher || fflowFetchAll397;
+        f0().then(function (r) { FF397.fails = 0; FF397.lastSnap = r; FF397.draw(); }).catch(function (eFfA) { FF397.fails++; });
+      }
+      return;
+    }
+    if (FF397.fails >= FF397_RULE.failMax && Date.now() < FF397.muteUntil) return;
+    var f = FF397.fetcher || fflowFetchAll397;
+    f().then(function (r) {
+      FF397.fails = 0; FF397.lastSnap = r;
+      /* 入点必须转亿（r.sum 为元）：曲线/头部全部以亿为准 */
+      FF397.ingest({ main: ffYi397(r.sum.main), xl: ffYi397(r.sum.xl) }, ffHm397(new Date()));
+    }).catch(function (eFf) {
+      FF397.fails++;
+      if (FF397.fails >= FF397_RULE.failMax) FF397.muteUntil = Date.now() + FF397_RULE.muteMs;
+      FF397.draw();
+    });
+  },
+  enhTick: function () {
+    var w = wtDate();
+    if (!ffWin397(w.t, w.day)) return;
+    if (FF397.enhFails >= FF397_RULE.failMax && Date.now() < FF397.enhMuteUntil) return;
+    var f = FF397.enhFetcher || fflowEnhFetch397;
+    f().then(function (pts) {
+      FF397.enhFails = 0; FF397.enhLastN = pts.length;
+      var s = FF397.st || ffLoad397();
+      s.pts = ffMerge397(s.pts, pts);
+      s.enh = true; s.enhTs = Date.now();
+      FF397.st = s; ffSave397(s); FF397.draw();
+    }).catch(function (eEn) {
+      FF397.enhFails++;
+      if (FF397.enhFails >= FF397_RULE.failMax) FF397.enhMuteUntil = Date.now() + FF397_RULE.muteMs;
+    });
+  },
+  draw: function () {
+    var s = FF397.st;
+    if (!s) return;
+    var n = (s.pts && s.pts.length) || 0;
+    var fromCurve = n ? s.pts[n - 1] : null;
+    var snapV = (!fromCurve && FF397.lastSnap && FF397.lastSnap.sum) ? ffYi397(FF397.lastSnap.sum.main) : null;
+    var v = fromCurve ? fromCurve[1] : snapV;
+    var head = document.getElementById('fflowHead397');
+    if (head) {
+      var cls = ffCls397(v);
+      var color = cls === 'up' ? '#f0453a' : (cls === 'dn' ? '#26c281' : '#64748b');
+      head.innerHTML = '<span class="bl">主力净流入</span>' +
+        '<b style="color:' + color + '">' + ffFmtYi397(v) + '</b>' +
+        (s.enh ? ' <span style="font-size:10px;color:#7dd3fc">·分钟线</span>' : '') +
+        (n ? ' <span style="font-size:10px;color:#64748b">·' + n + ' 点</span>' : '') +
+        (!fromCurve && snapV != null ? ' <span style="font-size:10px;color:#64748b">·收盘快照</span>' : '');
+    }
+    var dom = document.getElementById('fflowChart397');
+    if (!dom) return;
+    if (!window.echarts) {
+      dom.innerHTML = '<div style="height:100%;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:10.5px">图表库未载 · 曲线暂不可画（读数仍有效）</div>';
+      return;
+    }
+    if (!FF397.chart || FF397.chart.getDom() !== dom) {
+      try { if (FF397.chart) FF397.chart.dispose(); } catch (eDsp) {}
+      FF397.chart = window.echarts.init(dom);
+    }
+    var xs = [], ysUp = [], ysDn = [];
+    (s.pts || []).forEach(function (p) {
+      var v = p[1];
+      xs.push(p[0]);
+      ysUp.push((v == null || v < 0) ? null : v);   /* 正段红 */
+      ysDn.push((v == null || v >= 0) ? null : v);  /* 负段绿 */
+    });
+    var mlZero = { silent: true, symbol: 'none', label: { show: false },
+      lineStyle: { type: 'dashed', color: '#475569' }, data: [{ yAxis: 0 }] };
+    /* 涨红跌绿：零轴分段（visualMap 在本页 echarts 5.5.0 + category 轴下 setOption 抛 coord → 双系列替代） */
+    var opt = {
+      grid: { left: 46, right: 10, top: 8, bottom: 18 },
+      tooltip: { trigger: 'axis', textStyle: { fontSize: 11 },
+        formatter: function (ps) {
+          var p0 = ps && ps[0]; if (!p0) return '';
+          var pt = (s.pts[p0.dataIndex] || []);
+          return p0.axisValue + '｜主力累计 ' + ffFmtYi397(pt[1]) +
+            (pt[2] != null ? '｜超大单 ' + ffFmtYi397(pt[2]) : '') +
+            '<br>口径：主力 = 超大单 + 大单（东财）；参考层不构成买卖信号';
+        } },
+      xAxis: { type: 'category', data: xs,
+        axisLabel: { color: '#64748b', fontSize: 9, interval: Math.max(1, Math.floor(xs.length / 6)) },
+        axisLine: { lineStyle: { color: '#334155' } }, axisTick: { show: false } },
+      yAxis: { type: 'value', scale: true,
+        axisLabel: { color: '#64748b', fontSize: 9, formatter: function (x) { return x.toFixed(0); } },
+        splitLine: { lineStyle: { color: 'rgba(148,163,184,.12)' } } },
+      series: [
+        { type: 'line', name: '主力净流入（正）', data: ysUp, showSymbol: false, connectNulls: false,
+          lineStyle: { width: 1.6, color: '#f0453a' }, itemStyle: { color: '#f0453a' },
+          areaStyle: { color: 'rgba(240,69,58,.12)' }, markLine: mlZero },
+        { type: 'line', name: '主力净流入（负）', data: ysDn, showSymbol: false, connectNulls: false,
+          lineStyle: { width: 1.6, color: '#26c281' }, itemStyle: { color: '#26c281' },
+          areaStyle: { color: 'rgba(38,194,129,.12)' } }
+      ]
+    };
+    try { FF397.chart.setOption(opt, true); } catch (eOpt) {}
+  }
+};
+function wtFflowRowHtml() {
+  var s = FF397.st || ffLoad397();
+  var n = (s.pts && s.pts.length) || 0;
+  var fromCurve = n ? s.pts[n - 1] : null;
+  var snapV = (!fromCurve && FF397.lastSnap && FF397.lastSnap.sum) ? ffYi397(FF397.lastSnap.sum.main) : null;
+  var v = fromCurve ? fromCurve[1] : snapV;
+  var cls = ffCls397(v);
+  var color = cls === 'up' ? '#f0453a' : (cls === 'dn' ? '#26c281' : '#64748b');
+  var sum = (FF397.lastSnap && FF397.lastSnap.sum) || null;
+  var tip = '【大盘主力资金净流入 · 沪深两市合计】\n' +
+    '数据源：东财 push2 快照 f135 族（jsonp，' + FF397_RULE.pollMs / 1000 + ' 秒轮询自采拼当日累计曲线；localStorage 按日持久化断点续拼）\n' +
+    '口径：主力 = 超大单 + 大单（东财按单笔金额拆档）' +
+    (sum ? '\n四档合计：超大单 ' + ffFmtYi397(ffYi397(sum.xl)) + '｜大单 ' + ffFmtYi397(ffYi397(sum.big)) +
+      '｜中单 ' + ffFmtYi397(ffYi397(sum.mid)) + '｜小单 ' + ffFmtYi397(ffYi397(sum.small)) : '\n四档明细：快照未取到') + '\n' +
+    '曲线 = 当日累计净流入（亿）；页面未开时段无点 → 缺口如实显示，不插值不编数；' +
+    (n ? '今日已采 ' + n + ' 点' : '今日尚未采到点') +
+    (s.enh ? '；增强通道 = push2his 真分钟线（' + n + ' 点整日覆盖）' : '；增强通道（push2his 分钟线，2 分钟一试、连败 3 次熔断 10 分钟）' +
+      (FF397.enhMuteUntil > Date.now() ? '熔断中至 ' + ffHm397(new Date(FF397.enhMuteUntil)) : '未接通')) + '\n' +
+    '北向资金盘中实时披露 2024-08 起已停止（无法盘中取，此为主力口径代理）\n' +
+    '交易窗口 9:15–11:35 / 12:55–15:10 盘中刷新，盘后停刷' +
+    (!fromCurve && snapV != null ? '（当前为收盘快照读数，未计入曲线）' : '') + '\n' +
+    '复盘参考层，不构成买卖信号';
+  var whyTxt = (function () {
+    if (FF397.muteUntil > Date.now()) return '快照通道连败 ' + FF397.fails + ' 次 · 熔断中';
+    var w = wtDate();
+    if (w.t < FF397_RULE.amA) return '未开盘';
+    if (w.t > FF397_RULE.pmB) return '今日未采到点';
+    return '快照未取到';
+  })();
+  return '<div class="wt-fflow" id="wtFflowRow" title="' + esc(tip) + '" style="margin:6px 0 2px;padding:4px 2px 2px;border-top:1px dashed rgba(148,163,184,.18)">' +
+    '<div id="fflowHead397" style="line-height:1.5">' +
+    '<span class="bl">主力净流入</span>' +
+    '<b style="color:' + color + '">' + ffFmtYi397(v) + '</b>' +
+    (s.enh ? ' <span style="font-size:10px;color:#7dd3fc">·分钟线</span>' : '') +
+    (n ? ' <span style="font-size:10px;color:#64748b">·' + n + ' 点</span>' : '') +
+    (!fromCurve && snapV != null ? ' <span style="font-size:10px;color:#64748b">·收盘快照</span>' : '') +
+    '</div>' +
+    '<div id="fflowChart397" style="width:100%;height:96px"></div>' +
+    (n ? '' : '<div id="fflowWhy397" style="color:#64748b;font-size:10.5px;margin:-84px 0 0 46px;line-height:96px">曲线未成形（' + whyTxt + '）· 读数仍随快照刷新</div>') +
+    '</div>';
+}
+/* draw 就地刷新时同步「曲线未成形」提示显隐（wtBreadthRepaint 之外不留陈旧覆盖层） */
+(function () {
+  var _draw397 = FF397.draw;
+  FF397.draw = function () {
+    _draw397();
+    try {
+      var w = document.getElementById('fflowWhy397');
+      if (w) w.style.display = (FF397.st && FF397.st.pts && FF397.st.pts.length) ? 'none' : '';
+    } catch (eWhy) {}
+  };
+})();
+(function ffInit397() {
+  FF397.st = ffLoad397();
+  setTimeout(function () { FF397.pollTick(); FF397.draw(); }, 2500);
+  setInterval(function () { FF397.pollTick(); }, FF397_RULE.pollMs);
+  setInterval(function () { FF397.enhTick(); }, FF397_RULE.enhMs);
+  window.addEventListener('resize', function () { try { if (FF397.chart) FF397.chart.resize(); } catch (eRz) {} });
+})();
 /* 分级条主体：给「一、大盘与量能」的指数网格补一条结论行。
    只标用户点名的两只（上证 = 主板基准、创业板 = 适配修正），其余六只指数不加，
    否则八只指数各挂一条会把这一区挤爆（用户要求「保持页面整洁」）。 */

@@ -3976,6 +3976,41 @@ function loadAmtTop(){
    故把全天峰值单独存一个键（不受截断影响）。 */
 function emoPkKey(){ return 'wb_emopk_' + (D.date || 'today'); }
 
+/* ── ②½ 周期切换时间轴（★ 2026-12-02 §400）──────────────────────────
+   用户需求：把当天「高潮→分歧」「修复→主升」等实际切换的发生时点记录下来。
+   机制：renderM6 每轮渲染把 emotion() 的 cyc 与 wb_cychist_<date> 末条比较，
+   不同才追加并写盘（与情绪趋势图同思路的内容级去重）；相同 → 不追加不写盘。
+   粒度：采样跟随主刷新（盘中一轮 ≤3 分钟），分钟内的折返不可见，如实披露；
+   仅交易时段记录（isTradingHours），收盘口径 / 定点快照冻结期不产生新节点，
+   盘后重载页面时从 localStorage 只读回放当日已记录的切换链。 */
+function cycHistKey(){ return 'wb_cychist_' + (D.date || 'today'); }
+function cycSwitchRec(cyc, score, opts){
+  opts = opts || {};
+  if(!cyc) return null;
+  if(opts.trade === false) return lsGet(cycHistKey(), []);   /* 非交易时段只读不记 */
+  var hist = lsGet(cycHistKey(), []);
+  var last = hist.length ? hist[hist.length - 1] : null;
+  if(last && last.to === cyc) return hist;                   /* 无切换：不追加不写盘 */
+  hist = hist.concat([{ t: opts.t || hmNow(), from: last ? last.to : null, to: cyc,
+    s: (score == null || isNaN(score)) ? null : Math.round(score * 10) / 10 }]);
+  lsSet(cycHistKey(), hist);
+  return hist;
+}
+function cycSwitchHtml(hist){
+  if(!hist || !hist.length) return '';
+  /* 配色与 renderM6 cycColors 同套（六档冷热语义），不另立尺 */
+  var col = { '冰点': '#60a5fa', '修复': '#34d399', '主升': '#f0453a', '高潮': '#fb923c', '分歧': '#fbbf24', '退潮': '#f59e0b' };
+  var seg = hist.map(function(r, i){
+    var c = col[r.to] || '#e2e8f0';
+    var sc = (r.s == null) ? '' : ' ' + r.s.toFixed(1);
+    var lab = r.from
+      ? '<b style="color:' + c + '">' + esc(r.t) + ' ' + esc(r.from) + '→' + esc(r.to) + '</b>' + sc
+      : '<b style="color:' + c + '">' + esc(r.t) + ' 首判 ' + esc(r.to) + '</b>' + sc;
+    return (i ? '<span style="color:#64748b"> → </span>' : '') + lab;
+  }).join('');
+  return '<b>🔀 周期切换节点</b>（盘中采样 · ≤3 分钟粒度）：' + seg + (hist.length <= 1 ? '，开盘至今无切换' : '');
+}
+
 /* ── ③ 分时成交额权重（U 型）────────────────────────────────────────
    原实现 amtEst = 昨日全天 × (已交易分钟 / 240) —— 均匀假设。
    但 A 股成交额是 U 型（早盘/尾盘重、午间轻）：09:30-10:00 通常占全天约 20%，
@@ -4977,6 +5012,7 @@ function t1Verify(name, prevMap){
      n = 昨日该板块涨停家数（含无行情的票，如停牌），redRate 的分母却是 ps.length ——
      原先渲染层用 redRate×n 反推红盘家数，两者不等时会少报（实测缺 1 只行情 → 红 2/3 印成 红 1/3）。 */
   return { ok: (avg != null && avg > 0 && prom / arr.length >= 0.3), n: arr.length, vN: ps.length,
+    /* ★ §402 口径标注：本函数 promoRate = 涨停口径（板块内昨涨停∩今涨停 ÷ 昨日涨停总数）→ T+1 板块效应验证专用，非 ⑥ 打分的连板口径（双名制） */
     avg: avg, redRate: redRate, promoRate: prom / arr.length, promo: prom, mian: mian,
     /* §315 加法字段 */
     med: med, openAvg: openAvg, openVn: ops.length, intra: intra, intraVn: is.length };
@@ -5152,6 +5188,8 @@ function analyzePrev(){
   var vsSH = (mean(valid) != null && D.idxList[0] && D.idxList[0].pct != null) ? mean(valid) - D.idxList[0].pct : null;
   return {
     empty: false, total: prev.length,
+    /* ★ §402 口径标注（双名制统一）：promoRate = 连板口径（昨连板今续板 ÷ 昨连板总数）→ ⑥ 打分第5维 / m3 / 温度计；
+       againRate = 涨停口径（昨涨停∩今涨停 ÷ 昨日涨停总数）→ 与盘面强度行「涨停晋级率」胶囊同尺。两把尺并存不互替。 */
     lbTotal: lbTotal, promoLB: promoLB, promoRate: lbTotal ? promoLB / lbTotal : null,
     againRate: prev.length ? againCnt / prev.length : null,
     avg: mean(valid), med: median(valid),
@@ -5206,7 +5244,7 @@ function prevVerdict(a){
     ② 跌停家数   15%   0→100 / 1-3→85-100 / 4-8→60-85 / 9-15→30-60 / 16-25→10-30 / ≥26→0-10（反向）
     ③ 大面率     15%   <5%→90-100 / 5-10%→75-90 / 10-20%→50-75 / 20-30%→25-50 / ≥30%→0-25（反向）
     ④ 连板高度   10%   1板0-10 / 2板10-25 / 3板25-45 / 4板45-65 / 5板65-80 / 6板80-90 / ≥7板90-100
-    ⑤ 晋级率     10%   ≥70%→85-100 / 50-70%→60-85 / 30-50%→35-60 / 10-30%→10-35 / <10%→0-10
+    ⑤ 连板晋级率 10%   ≥70%→85-100 / 50-70%→60-85 / 30-50%→35-60 / 10-30%→10-35 / <10%→0-10（§402 改名，口径不变）
     ⑥ 封板率     10%   ≥80%→85-100 / 70-80%→70-85 / 60-70%→50-70 / 50-60%→30-50 / <50%→0-30
     ⑦ 涨跌家数比 10%   ≥3:1→90-100 / 2-3→75-90 / 1.5-2→60-75 / 1-1.5→40-60 / 0.7-1→20-40 / <0.7→0-20
     ⑧ 成交额趋势  5%   放量方向修正表（涨多跌少/跌多涨少 × 放量幅度，见 amtTrendScore）
@@ -5291,7 +5329,12 @@ var EMO_CURVE = {
   upr:   [[0,0],[0.7,20],[1,40],[1.5,60],[2,75],[3,90],[5,100]]
 };
 /* 维度顺序 + 权重（v4：前八维按文档第二章等比让出 8 个点，第 9 维「指数强弱」= 8%） */
-var EMO_NAMES = ['涨停家数','跌停家数','大面率(昨涨停)','连板高度','晋级率','封板率','涨跌家数比','成交额趋势','指数强弱'];
+var EMO_NAMES = ['涨停家数','跌停家数','大面率(昨涨停)','连板高度','连板晋级率','封板率','涨跌家数比','成交额趋势','指数强弱'];
+/* ★ §402（2026-12-02 双名制统一）：第5维 = 连板口径（昨连板今续板 ÷ 昨连板总数）→ 全网三源交叉验证：
+   淘股吧《多少有点东西》「只看连板晋级率，不看全部涨停晋级率，退潮最先杀的就是连板接力资金」，
+   阈值网格：主升 >35% / 分歧 28~35% / 退潮预警连续两天 ≤30% / 退潮确认 ≤25%。
+   另一把尺「涨停晋级率」= 昨涨停∩今涨停 ÷ 昨日涨停总数（约投顾：≥30% 亢奋 / 15~30 正常 / 5~15 退潮 / <5 冰点）
+   → 只在盘面强度行胶囊（§399）展示，两把尺并存不互替。 */
 var EMO_W = [0.23, 0.14, 0.14, 0.09, 0.09, 0.09, 0.09, 0.05, 0.08];
 /* 原始数据缺失时的中性分 —— 避免「接口挂了 → 情绪被当成 0 分」的假冰点
    （指数强弱取 52 = 赋分曲线中位；曲线在 0% 处给 46，故 52 略偏中性，不会因缺数据而虚高） */
@@ -5499,7 +5542,7 @@ function emoCtx(){
   var lbCnt2 = 0, subTop = 0;
   D.zt.forEach(function(x){ var l = x.lbc || 1; if(l >= 2) lbCnt2++; if(l > subTop && l < maxLbc) subTop = l; });
   var lbTotal = hasA ? (a.lbTotal || 0) : 0;
-  var promoPct = (lbTotal > 0 && a.promoRate != null) ? a.promoRate * 100 : null; /* 晋级率 % */
+  var promoPct = (lbTotal > 0 && a.promoRate != null) ? a.promoRate * 100 : null; /* 连板晋级率 %（连板口径：昨连板今续板 ÷ 昨连板总数，§402 双名制；涨停口径见 §399 胶囊） */
   var sealPct = (zt + zb) > 0 ? zt / (zt + zb) * 100 : null;                      /* 封板率 % */
   /* 2026-10-08 第四十九轮：up/dn 改走 mktBreadth() 统一解析 —— D.mkt 坏窗口时自动落到
      brUp0/brDn0（全市场 clist 口径），不再整维缺失；mktSrc 记录实际生效来源供下游披露。 */
@@ -5572,11 +5615,11 @@ function emoCondList(cyc, c){
     it('跌停家数', c.dt <= 3, c.dt + ' 家', '\u22643 家');
     it('大面率', c.mianPct != null && c.mianPct < 10, mian, '<10%');
     it('最高连板', c.maxLbc >= 5, c.maxLbc + ' 板', '\u22655 板');
-    it('晋级率', c.promoPct != null && c.promoPct >= 50 && c.lbTotal >= 5, promo, '\u226550% 且样本\u22655 只');
+    it('连板晋级率', c.promoPct != null && c.promoPct >= 50 && c.lbTotal >= 5, promo, '\u226550% 且样本\u22655 只');
     it('涨跌家数比', c.upRatio != null && c.upRatio >= 1.5, upr, '\u22651.5:1');
   } else if(cyc === '分歧'){
     it('高标炸板但中军不崩盘', c.highZB, (c.highZB ? '存在连板股炸板' : '暂无连板炸板'), '高标出现分歧');
-    it('晋级率下滑且大面率未飙升', c.promoPct != null && c.promoPct < 40 && (c.mianPct == null || c.mianPct < 18),
+    it('连板晋级率下滑且大面率未飙升', c.promoPct != null && c.promoPct < 40 && (c.mianPct == null || c.mianPct < 18),
       (c.promoPct == null ? '无连板样本' : c.promoPct.toFixed(0) + '%') + ' / ' + mian, '<40% / <18%');
     it('断板股震荡而非 A 杀', c.duanMian != null && c.duanMian <= 1, duan, '\u22641 家');
     it('涨停仍 40 家以上但开始减少', c.zt >= 40 && (c.pvZt == null || c.zt < c.pvZt), c.zt + ' 家' + (c.pvZt != null ? ' / 前日 ' + c.pvZt + ' 家' : ''), '\u226540 家且低于前日');
@@ -7273,7 +7316,7 @@ function secpPredictNext(cur, f){
   return out;
 };
 /* 渲染：三类卡返回串末尾追加（调用处 try/catch 只留白，绝不打空整区）。
-   表格 = 板块 × 近10交易日逐日阶段（sc-tag 同套配色）+ 明日推演 + 依据 + 策略（复用 SECC_STAGES.short）。
+   表格 = 板块 × 近10交易日逐日阶段（sc-tag 同套配色）+ 明日推演 + 策略（复用 SECC_STAGES.short）；§398 起依据列不列出（why 全文在行 tooltip）。
    行排序：🔔主升前提醒 > 今日在榜 > 今日家数 > 最近上榜日 > 名称；超 maxRows 如实计数不静默丢。 */
 function wtSecPhaseHtml(){
   var today = (typeof D !== 'undefined' && D && D.date) ? String(D.date) : '';
@@ -7408,9 +7451,9 @@ function wtSecPhaseHtml(){
       + '阶段判定与 7.5 板块总表同一引擎（wb_secstage_v1 跨日状态机 + wb_zt5_v1 家数池 + 今日涨停池，零新增请求）；'
       + '缺失如实留白（缺失≠0）。情绪周期推演 = 复盘参考层，不构成买卖信号，最终决策以本台四指标/闸门体系为准。';
     return '<tr style="border-top:1px solid rgba(148,163,184,.14)">' +
-      '<td style="white-space:nowrap;padding:2px 6px"><b>' + esc(r.name) + '</b>' + (r.ts ? '' : ' <span style="color:#64748b;font-size:10px">今未上榜</span>') + '</td>' + cells +
+      '<td style="white-space:nowrap;padding:2px 6px" title="' + esc(tip).replace(/\n/g, '&#10;') + '"><b>' + esc(r.name) + '</b>' + (r.ts ? '' : ' <span style="color:#64748b;font-size:10px">今未上榜</span>') + '</td>' + cells +
       '<td style="white-space:nowrap;text-align:center;padding:2px 6px">' + predHtml + '</td>' +
-      '<td style="white-space:normal;font-size:10.5px;color:#94a3b8;max-width:280px;padding:2px 6px" title="' + esc(tip).replace(/\n/g, '&#10;') + '">' + esc(r.pred.why.join('；') || '—') + '</td>' +
+      /* ★ §398（用户反馈「依据不需要列出了」）：依据列删除——why 全文仍在行 tooltip（挂板块格）【依据】段，表格只留结论 */
       '<td style="white-space:normal;font-size:10.5px;max-width:240px;padding:2px 6px">' + (stg ? esc(stg.short) : '—') + '</td></tr>';
   }).join('');
   var head = '<div style="font-size:11px;color:#94a3b8;margin:2px 0 6px">推演依据指标：涨停家数趋势（扩散/腰斩，阈值 SECC_RULE.ebbZtRatio）· 板块全台阶晋级率（≥' + Math.round(SECP_RULE.promoOk * 100) + '% 健康）· 昨日龙头今日状态（晋级/炸板/断板，wtPrevLeaderStat 同尺）· 连板高度 · 炸板家数；开盘后重点盯「确认/发酵档」板块的 3-4 板龙头能否晋级；'
@@ -7423,7 +7466,7 @@ function wtSecPhaseHtml(){
     '<div style="cursor:default;font-weight:700;margin-bottom:4px">📊 板块情绪周期 · 近 ' + dayKeys.length + ' 交易日阶段统计 + 次日推演（' + rows.length + ' 板块' + (buyN ? ' · <b style="color:#f0453a">🔔 主升前提醒 ' + buyN + '</b>' : '') + '）</div>' +
     head +
     '<div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:11px;width:100%">' +
-    '<tr><th style="text-align:left;padding:2px 6px">板块</th>' + dayHead + '<th style="white-space:nowrap">明日推演</th><th style="text-align:left">依据</th><th style="text-align:left">策略（复用七阶段口径）</th></tr>' + tr + '</table></div>' +
+    '<tr><th style="text-align:left;padding:2px 6px">板块</th>' + dayHead + '<th style="white-space:nowrap">明日推演</th><th style="text-align:left">策略（复用七阶段口径）</th></tr>' + tr + '</table></div>' +
     sumNote + '</div>';
 };
 function seccTag(name, r){
@@ -16133,7 +16176,7 @@ function emoRawTxt(i, e){
   if(i === 2) return c.mianPct == null ? '无昨日样本' : c.mianPct.toFixed(1) + '%';
   if(i === 3) return c.maxLbc + ' 板';
   if(i === 4) return c.promoPct == null ? '无连板样本' : (c.promoPct.toFixed(0) + '%/' + c.lbTotal + '只' + (e.promoTiny ? ' \u00d70.3' : (e.promoSmall ? ' \u00d70.5' : '')));
-  if(i === 5) return c.sealPct == null ? '无数据' : c.sealPct.toFixed(1) + '%';
+  if(i === 5) return c.sealPct == null ? '无数据' : c.sealPct.toFixed(1) + '%（=100−炸板率）';
   if(i === 6) return c.upRatio == null ? '无数据' : c.upRatio.toFixed(2) + ':1';
   if(i === 7) return c.amtR == null ? '无数据' : (((c.amtR - 1) >= 0 ? '放量 +' : '缩量 ') + ((c.amtR - 1) * 100).toFixed(0) + '%' + (c.upShare == null ? '' : (c.upShare >= 0.5 ? '\u00b7涨多' : '\u00b7跌多')));
   return '';
@@ -17380,8 +17423,12 @@ function emoRevDirsBlockHtml(){
     '复盘模板的 74.5% 是<b>打板客网生态口径</b>（分母 51 家）—— 三者分母差一个量级，不可直接比数，故本站分档自标 50/65/80。<br>' +
     '<b>⚠️ 同名不同义（容易看错）：</b>外部模板的「连板晋级率 25.5%」分母是<b>全部昨日涨停 51 家</b>' +
     '（与它自己的断板率 74.5% 同分母，两者互补 = 100%），本质是「全池续板率」；' +
-    '而本站 ③/⑥ 的「晋级率」分母是<b>昨日连板股</b>（更严格）。本卡两个口径都给出：' +
-    '「断板率（全池）」可与外部模板直接对照，「连板断板率」与本站 ⑥ 晋级率互补 —— 别把两个 25.5% 当同一个数。<br>' +
+    '而本站 ③/⑥ 的「晋级率」已统一命名「<b>连板晋级率</b>」（§402），分母是<b>昨日连板股</b>（更严格）。本卡两个口径都给出：' +
+    '「断板率（全池）」可与外部模板直接对照，「连板断板率」与本站 ⑥ 连板晋级率互补 —— 别把两个 25.5% 当同一个数。<br>' +
+    '<b>§402 双口径统一命名（2026-12-02 全网三源交叉验证）：</b>「<b>连板晋级率</b>」= 昨连板今续板 ÷ 昨连板总数' +
+    '（⑥ 打分第5维 / 温度计 / m3；淘股吧阈值：主升 &gt;35% / 分歧 28~35% / 退潮预警连续两天 ≤30%）；' +
+    '「<b>涨停晋级率</b>」= 昨涨停∩今涨停 ÷ 昨日涨停总数（盘面强度行胶囊；约投顾阈值：≥30% 亢奋 / 15~30 正常 / 5~15 退潮 / &lt;5 冰点）。' +
+    '两把尺行业并存、各测接力意愿的不同侧面，不互替、不混算。<br>' +
     '<b>未接入：</b>PCR（上证50ETF 认沽认购比）与韭圈儿恐贪指数 —— 本站无该数据源，不做假行，缺就是缺。' +
     '</div>';
   return h;
@@ -18624,8 +18671,8 @@ function tmCardHtml(inp, r) {
      （3 行脚注）。它属于「怎么算出来的」，与六档表同属依据层 → 搬进折叠体，正文不再占位。 */
   var body = '<div class="twrap" style="max-height:300px;overflow:auto"><table class="mini-tbl"><thead><tr>' +
     '<th>阶段</th><th>建议仓位</th><th>跌停数（客观温度计）</th><th>炸板率（客观温度计）</th><th>配套信号</th><th>动作</th><th>胜率口径</th><th>盈亏比口径</th><th>出处</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-    '<div class="tm-src"><b>温度计口径</b>（与上表同源、不另算一套）：炸板率 = 炸板 ÷（炸板 + 封板）；' +
-    '晋级率 = 今日晋级连板数 ÷ 昨日连板总数；方向取最近 3 个交易日（<code>wb_hist30_v1</code>）。' +
+    '<div class="tm-src"><b>温度计口径</b>（与上表同源、不另算一套）：炸板率 = 炸板 ÷（炸板 + 封板），封板率 = 100 − 炸板率；' +
+    '连板晋级率（§402 统一命名）= 今日续板连板数 ÷ 昨日连板总数（另一把尺「涨停晋级率」= 昨涨停∩今涨停 ÷ 昨日涨停总数，见盘面强度行）；方向取最近 3 个交易日（<code>wb_hist30_v1</code>）。' +
     '区间只是经验标定 —— 约投顾明确指出「不存在普适固定阈值」，所以本表把<b>方向与区间并列</b>：方向不参与打分、只做拐点提示。</div>' +
     '<div class="tm-src"><b>四轮交叉验证的结论与出处</b>（搜全网 → 逐条比对 → 取多源一致的部分）：<ul>' + srcLi + '</ul>' +
     '<div class="tm-warn">⚠ 以上全部为历史回测统计，<b>不代表未来</b>；本卡只做数据与规则的显式化，<b>不构成投资建议</b>。</div></div>';
@@ -19402,6 +19449,10 @@ function posPlanHtml(e){
 
 function renderM6(){
   var e = emotion();
+  /* ★ §400 周期切换时间轴：每轮渲染把 cyc 与当日末条比较，变了才落盘（仅交易时段记录；
+     盘后 / 冻结期只读回放，不产生带钟点的新节点）。 */
+  var cswHist = null;
+  try{ cswHist = cycSwitchRec(e.cyc, e.score, { trade: (typeof isTradingHours === 'function') ? isTradingHours() : true }); }catch(eCsw){ }
   /* 情绪曲线采点：**同一分钟内分数没变就不重复采**。
      旧写法每次渲染都 push 一个点 + 同步写一次 localStorage —— 三个后果：
        ① 一轮刷新让曲线多出一个同名点（x 轴出现重复时间）；
@@ -19436,7 +19487,11 @@ function renderM6(){
   var emoNotes = ['情绪趋势图：当日最近' + D.emoHist.length + '次刷新',
     '涨停 ' + e.raw.zt + ' 家 / 炸板 ' + e.raw.zb + ' 家 / 跌停 ' + e.raw.dt + ' 家' + (e.dtDemote ? ' \u2192 <b class="dn">跌停 \u226510 家，文档规则已触发</b>' : '（跌停 \u226510 家将降一档）'),
     e.promoSmall ? ('\u26a0\ufe0f 晋级率样本仅 ' + e.lbTotal + ' 只（<5），得分已 \u00d7' + (e.promoTiny ? '0.3' : '0.5') + ' 防小样本失真') : ('晋级率样本 ' + e.lbTotal + ' 只（\u22655 可信）'),
-    (e && e.breadth && e.breadth.ok) ? ('市场宽度：涨超5% ' + e.breadth.up5 + ' 家（' + e.breadth.upBand + '）｜ 跌超5% ' + e.breadth.dn5 + ' 家（' + e.breadth.dnBand + '）｜ 宽度分 ' + (e.breadth.score == null ? '\u2014' : Math.round(e.breadth.score)) + '/100') : ('市场宽度：东财 clist 涨跌幅过滤未生效 \u2192 未取到')];
+    (e && e.breadth && e.breadth.ok) ? ('市场宽度：涨超5% ' + e.breadth.up5 + ' 家（' + e.breadth.upBand + '）｜ 跌超5% ' + e.breadth.dn5 + ' 家（' + e.breadth.dnBand + '）｜ 宽度分 ' + (e.breadth.score == null ? '\u2014' : Math.round(e.breadth.score)) + '/100') : ('市场宽度：东财 clist 涨跌幅过滤未生效 \u2192 未取到'),
+    (cswHist && cswHist.length) ? cycSwitchHtml(cswHist)
+      : ((typeof isTradingHours === 'function' && isTradingHours())
+        ? '🔀 周期切换节点：—（等交易时段首轮判定）'
+        : '🔀 周期切换节点：—（今日无记录 · 交易时段自动记录）')];
   /* 周期 → 信号色类（新增 2026-09-26）：让 KPI 左侧竖条与"冷热方向"一致，
      涨/热=红、跌/冷=绿、中间态=黄，沿用本站 --up/--dn 语义，不另立一套配色。 */
   var cycSig = { '冰点': 'sig-blu', '修复': 'sig-grn', '主升': 'sig-red', '高潮': 'sig-ora', '分歧': 'sig-yel', '退潮': 'sig-ora' };
@@ -40741,6 +40796,21 @@ function wtSurgeStat() {
     /* 炸板率 = 炸板 ÷（涨停 + 炸板）。分母为 0 → null（不印 0%，0% 会被读成"封板完美"） */
     if (out.ztOk && out.zbOk && (zn + bn) > 0) out.zbc = bn / (zn + bn) * 100;
     out.prevN = ln(D.prev);
+    /* ★ 2026-12-02 §399（用户指令）：全池晋级率 = 昨日涨停股中今日再涨停的比例
+       = |D.prev ∩ D.zt| ÷ |D.prev|（精确池交集，非报价近似）。
+       昨日池为空或今日池未取回 → 不给数（缺失 ≠ 0，0% 会被读成"无人接力"） */
+    out.promoOk = out.prevN > 0 && out.ztOk;
+    if (out.promoOk) {
+      var prevSet399 = {};
+      D.prev.forEach(function (pP399) { var cP399 = lbCodeOf(pP399); if (cP399) prevSet399[cP399] = 1; });
+      var prevDen399 = Object.keys(prevSet399).length;   /* 分母 = 有效码去重数（无码脏行不进分母） */
+      var hitN399 = 0;
+      D.zt.forEach(function (zP399) { var cP399 = lbCodeOf(zP399); if (cP399 && prevSet399[cP399]) hitN399++; });
+      out.promoDen = prevDen399;
+      out.promoN = hitN399;
+      out.promoRate = prevDen399 > 0 ? hitN399 / prevDen399 * 100 : null;
+      if (!(prevDen399 > 0)) out.promoOk = false;
+    }
     /* 风险侧：只有样本确实到过才给数 */
     var faceSrc = (pok.dt === true) || (ln(D.abyss) > 0) || (ln(D.bot100) > 0);
     var nukeSrc = ln(D.prev) > 0 && D.prevQ && Object.keys(D.prevQ).length > 0;
@@ -40812,6 +40882,28 @@ function wtSurgeRowHtml() {
       '档位：<20% 低 ｜ 20~39.9% 中 ｜ ≥40% 高\n' +
       '≥40% 在本台是**一票否决线**（虚强 / 退潮期炸板潮 / 7.10B 封板质量否决，三处同一把尺）→ 本行转橙框。\n' +
       '注意：这是「炸板 ÷ 已触及涨停的全部个股」，不含全程没碰到涨停的票。');
+  }
+
+  /* ★ 2026-12-02 §399（用户指令）：炸板率后显示晋级率
+     = 昨日涨停股中，今日（截至快照时点）再次涨停的比例 = 昨涨停今再涨停数 ÷ 昨日涨停总数。
+     档位复用「情绪三档」原文（≥30% 偏强 ｜ 15~30 中性 ｜ <15% 偏弱），零新阈值 */
+  if (!s.promoOk || s.promoRate == null) {
+    chips.push(sg('na', '涨停晋级率', NA, '样本缺失'));
+    tips.push('涨停晋级率：昨日涨停池（D.prev）或今日涨停池（D.zt）没到 → 留白（缺失 ≠ 0，0% 会被读成"无人接力"）');
+  } else {
+    var pLv399 = s.promoRate >= 30 ? '偏强' : (s.promoRate >= 15 ? '中性' : '偏弱');
+    var pDen399 = s.promoDen != null ? s.promoDen : s.prevN;
+    chips.push(sg(s.promoRate < 15 ? 'risk' : '', '涨停晋级率',
+      '<span class="v ' + (s.promoRate >= 30 ? 'up' : (s.promoRate < 15 ? 'dn' : '')) + '">' + s.promoRate.toFixed(1) + '%</span>',
+      s.promoN + '/' + pDen399 + ' · ' + pLv399 + (pDen399 < 5 ? ' · 样本少' : '')));
+    tips.push('涨停晋级率（涨停口径）= 昨日涨停股中，今日（截至快照时点）再次涨停的比例\n' +
+      '= 昨涨停今再涨停数 ÷ 昨日涨停总数 = ' + s.promoN + ' ÷ ' + pDen399 + ' = ' + s.promoRate.toFixed(1) + '%\n' +
+      '口径：D.prev ∩ D.zt **精确池交集**（第一工作区 9:25 报告用报价近似「涨幅≥涨停阈值−0.6pt」，两者可能差 1~2 家，本行以池为准）\n' +
+      '档位（情绪三档同尺）：≥30% 偏强（第一工作区 C 档解冻线：>30% → 买 S 级中军 3 成）｜ 15~30% 中性 ｜ <15% 偏弱（接力意愿弱，不追高）\n' +
+      '分母 <5 只不采信（样本噪声）。\n' +
+      '⚠️ §402 双口径统一命名（全网三源交叉验证）：本胶囊 = 「涨停晋级率」（约投顾阈值：≥30% 亢奋 / 15~30 正常 / 5~15 退潮 / <5 冰点）；' +
+      '⑥ 打分第5维 = 「连板晋级率」（昨连板今续板 ÷ 昨连板总数，淘股吧：主升 >35% / 分歧 28~35% / 退潮预警连续两天 ≤30%）——' +
+      '与「梯队晋级·实时」（1进2/2进3 分台阶）共三把尺，同名曾歧义、现各归其名，并存不互替。');
   }
 
   /* ④ 大面家数 */
@@ -41343,7 +41435,7 @@ function wtFiveQRowHtml() {
       拿不到昨收的票退化为「收÷开」（未含跳空），这类票的首根家数会偏少 —— 已在 title 里披露，不悄悄补偿。 */
 var WT_ASEC = {
   min: 3,        /* 家数必须 **> 3** 才列出（用户原话「大于3家」） */
-  show: 4,       /* 每个口径在版面上最多列 4 个板块，其余折成「+N 个板块」，全清单进 title */
+  /* ★ §401（2026-12-02 用户要求「列出所有板块」）：原 show:4 截断与「+N 个板块」折叠已删 —— 满足 >3 家的板块全量平铺，全清单仍进 title */
   firstHmMax: 935 /* 首根必须 ≤ 09:35（09:30 与 09:35 两种时间戳都算首根；10:30 才出首根的不算「9点35」） */
 };
 /* ★ 2026-10-30：🩸 风险板块中家数 >3 的行业（逻辑同 WT_ASEC：门槛「大于3家」= ≥4 家才列） */
@@ -41483,14 +41575,10 @@ function wtAnomSecRowHtml() {
   }
   function grp(arr, tag, mode) {
     if (!arr.length) return hd(tag) + '<span class="as-none">无（无板块 >3 家）</span>';
-    var shown = arr.slice(0, WT_ASEC.show);
-    var rest = arr.slice(WT_ASEC.show);
-    var more = rest.length
-      ? '<span class="as-more" title="' + esc(rest.map(function (x) { return x.sec + ' ' + x.n + ' 家'; }).join(' · ')) + '">+' + rest.length + ' 个板块</span>'
-      : '';
-    return hd(tag) + shown.map(function (x) { return chip(x, mode); }).join('') + more;
+    /* ★ §401（用户要求「列出所有板块」）：不再截前 N + 「+N 个板块」折叠 —— 全量平铺（全清单仍进 title 兜底） */
+    return hd(tag) + arr.map(function (x) { return chip(x, mode); }).join('');
   }
-  /* 全清单进 title：版面只列 4 个，但「哪几个板块够格」是判断题，不能只靠悬停才发现 */
+  /* 全清单进 title：「哪几个板块够格」是判断题，不能只靠悬停才发现（§401 起版面亦全量平铺） */
   var full = '\n\n【9:35 首根 · 全部】' +
     (s.first.length ? s.first.map(function (x) { return x.sec + ' ' + x.n + ' 家（最强 +' + (x.top == null ? '—' : x.top.toFixed(2)) + '%）'; }).join('\n') : '无') +
     '\n\n【当日累计 · 全部】' +
@@ -41501,6 +41589,71 @@ function wtAnomSecRowHtml() {
   return '<div class="wt-lrow" id="wtAnomSecRow" title="' + esc(base + full) + '">' +
     '<span class="bl">强势异动·板块</span>' +
     grp(s.first, '9:35', 'first') + '<span class="as-sep">｜</span>' + grp(s.all, '当日', 'all') + waitTxt + '</div>';
+}
+/* ★ 2026-12-02 §401（用户指令「强势异动·板块后增加 涨停大于3家板块以及盘中板块达到3家涨停的具体时间」）。
+   数据源：WT.snap.sectors —— 卡头「涨停 N 家」同源聚类（wtAggSectors：cnt + rows[]，成员带 fbt 首次封板时间），零新增请求。
+   口径四条：
+   ① 门槛「大于 3 家」= cnt **> 3**（≥4 家才列；与 WT_ASEC / WT_RSEC 同一读法，3 家不列）；
+   ② 「盘中达到 3 家涨停的具体时间」= 板块内各涨停股**首次封板时间（fbt）的第 3 早** —— 历史时刻、全天确定，
+      不随快照轮漂移；炸板后复封按首次封板计（如实披露，不猜「当前连续在册」的第 3 家）；
+   ③ 家数 = 「当前在册」：已炸板的股不在池内，板块家数可能低于盘中峰值；
+   ④ 板块尺 = secIndOf（wtAggSectors 聚类时已归）——「未分类 / 其他 / —」不入统计。
+   排序：3 家达成时刻早的在前（谁先抱团谁在前），同时刻比家数多者在前。 */
+function wtSecZt3Rows() {
+  var ss = (typeof WT !== 'undefined' && WT.snap && WT.snap.sectors) ? WT.snap.sectors : null;
+  if (!ss) return null;
+  return ss.filter(function (s) {
+      return s && s.name && s.name !== '未分类' && s.name !== '其他' && s.name !== '—' && (s.cnt > 3);
+    }).map(function (s) {
+      var ts = (s.rows || []).map(function (z) { return +z.fbt || 0; })
+        .filter(function (v) { return v > 0; }).sort(function (a, b) { return a - b; });
+      return { name: s.name, cnt: s.cnt, t3: (ts.length >= 3) ? ts[2] : null, rows: (s.rows || []).slice() };
+    }).sort(function (a, b) {
+      return (a.t3 == null ? 9e9 : a.t3) - (b.t3 == null ? 9e9 : b.t3) || b.cnt - a.cnt;
+    });
+}
+function wtSecZt3RowHtml() {
+  var rs = null;
+  try { rs = wtSecZt3Rows(); } catch (e) { rs = null; }
+  var base = '【口径】\n' +
+    '① 门槛「涨停大于 3 家」= 板块内当前在册涨停 **> 3 家**（≥4 才列；与强势异动·板块 / 风险板块·行业同一读法）。\n' +
+    '② 「达到 3 家涨停的时间」= 板块内各涨停股**首次封板时间的第 3 早**（炸板后复封按首次封板计）——历史时刻、全天确定。\n' +
+    '③ 家数 = 当前在册涨停池：已炸板的股不在册，板块家数可能低于盘中峰值。\n' +
+    '④ 板块 = secIndOf 同一把尺（与 ⑤ 涨停复盘 / 板块总表 / 强势异动·板块一致）；「未分类 / 其他 / —」不入统计。\n' +
+    '⑤ 数据源 = 卡头「涨停 N 家」同一聚类（WT.snap.sectors），零新增请求。';
+  if (rs === null) {
+    return '<div class="wt-lrow" id="wtSecZt3Row" title="' + esc(base + '\n\n【当前】涨停池未取到（首轮刷新到达前为空属正常）。') + '">' +
+      '<span class="bl na">涨停>3家板块 未取到（涨停池未就绪）</span></div>';
+  }
+  if (!rs.length) {
+    var total = 0, mx = null;
+    var ssAll = (typeof WT !== 'undefined' && WT.snap && WT.snap.sectors) ? WT.snap.sectors : [];
+    ssAll.forEach(function (s) {
+      if (s && s.name && s.name !== '未分类' && s.name !== '其他' && s.name !== '—') {
+        total += s.cnt; if (!mx || s.cnt > mx.cnt) mx = s;
+      }
+    });
+    return '<div class="wt-lrow" id="wtSecZt3Row" title="' + esc(base +
+      '\n\n【当前】无板块涨停 >3 家（今日涨停共 ' + total + ' 家' + (mx ? ('，最集中：' + mx.name + ' ' + mx.cnt + ' 家') : '') + '）。') + '">' +
+      '<span class="bl">涨停>3家板块</span><span class="as-none">无（无板块涨停 >3 家）</span></div>';
+  }
+  function tipOf(x) {
+    var ms = (x.rows || []).map(function (z) { return { n: String(z.n || z.c || ''), f: +z.fbt || 0, l: +z.lbc || 1 }; })
+      .sort(function (a, b) { return a.f - b.f; })
+      .map(function (m) { return fmtFbt(m.f) + ' ' + m.n + '（' + m.l + '板）'; });
+    return '🔴 ' + x.name + ' · 涨停 ' + x.cnt + ' 家（当前在册）\n' +
+      '第 3 家封板：' + (x.t3 == null ? '—（成员首封时间缺失 ≥3 只，不猜）' : fmtFbt(x.t3)) + '\n' +
+      (ms.length ? ms.join('\n') : '（无个股明细）');
+  }
+  return '<div class="wt-lrow" id="wtSecZt3Row" title="' + esc(base +
+    '\n\n【全部 >3 家板块 · ' + rs.length + ' 个】' +
+    rs.map(function (x) { return x.name + ' ' + x.cnt + ' 家（3 家达成 ' + (x.t3 == null ? '—' : fmtFbt(x.t3)) + '）'; }).join('\n')) + '">' +
+    '<span class="bl">涨停>3家板块</span>' +
+    rs.map(function (x) {
+      return '<span class="as" title="' + esc(tipOf(x)) + '">' +
+        '<span class="an">' + esc(x.name) + '</span><b>' + x.cnt + '</b>' +
+        '<span class="at">' + (x.t3 == null ? '3家 —' : '3家 ' + fmtFbt(x.t3)) + '</span></span>';
+    }).join('') + '</div>';
 }
 /* ★ 2026-10-30：🩸 风险板块中家数 **>3** 的行业（紧贴「强势异动·板块」之后）。
    来源：mrUniverse() 的已判定风险股（跌停 ∪ 大面 ∪ 核按钮 ∪ 跌幅>7% 深水区，按代码去重并集），
@@ -42064,6 +42217,8 @@ function wtBreadthHtml() {
     wtLadderRowHtml() +
     /* ★ 2026-10-26 §215：强势异动 >3 家的行业板块（两个口径：9:35 首根 / 当日累计） */
     wtAnomSecRowHtml() +
+    /* ★ 2026-12-02 §401：涨停 >3 家板块 + 各板块「第 3 家封板」时刻（紧贴强势异动·板块之后） */
+    wtSecZt3RowHtml() +
     /* ★ 2026-10-30：🩸 风险板块中家数 >3 的行业板块（紧贴强势异动·板块之后） */
     wtRiskSecRowHtml() +
     /* ★ 2026-10-26 §216：板块五榜 Top5（涨停家数 / 涨幅 / 跌幅 / 净流入 / 净流出） */
@@ -52268,7 +52423,7 @@ function tdSecSortRows(rows, k, dir, rpsMap){
      涨停判定 = 收盘价 ≥ 涨停价（涨停价=昨收×(1+板别限幅) 四舍五入到分，容差 0.005 元；板别按 ztLimitOf 代码段判定，不用涨幅阈值猜板）；
      前复权日K口径，除权除息日可能漏判（与「8日最大」tdSecMaxUpN 同源同限，页脚披露）。
      J 口径 = kdjSeries 经典参数(9,3,3)，末 jWinN=3 根内存在相邻两根 J<jMax=10（严格小于）；bars<KDJ_RULE.minBars 剔除不冒充（na）。 */
-  var TD_STRAT_B_RULE = { ztWin: 60, ztMinN: 2, jMax: 10, jStreak: 2, jWinN: 3, ztEps: 0.005 };   /* §394：ztWin 20→60、ztMinN=2（60日内≥2次收盘涨停） */
+  var TD_STRAT_B_RULE = { ztWin: 60, ztMinN: 2, jMax: 10, jStreak: 2, jWinN: 3, ztEps: 0.005 };   /* §394：ztWin 20→60、ztMinN=2（60日内≥2次收盘涨停）；jMax=10 同喂 §390 闸②（相邻两根）与 §403 闸②b（末根现值）——J 超卖线全站单一真源 */
   /* 最近 winN 根日K窗口内「收盘涨停」次数 + 最近一次距今根数（null=bars 不足无法判） */
   function tdZtHitN(bars, winN, code, name){
     if(!Array.isArray(bars) || bars.length < 2) return null;
@@ -52309,12 +52464,29 @@ function tdSecSortRows(rows, k, dir, rpsMap){
     });
     return { all: all, pass: pass, weak: weak, na: na };
   }
-  /* 策略B闸门组：①=入池规则（扫描期 tdZtHitN 已过滤，此处不重复）；②J连续<10 → ③换手>7% → ④成交额>5亿（③④与 A 池同尺、na 放行披露） */
+  /* ★ §403（2026-12-02 用户指令「闸门增加kdj的j小于10」→ B 池）闸②b：最新一根日K J < 10（严格小于）。
+     与闸②互补：闸②只要求「末 3 根内存在相邻两根 J<10」，相邻对命中后末根反弹（J≥10）的票此前照样过闸 ——
+     用户要的是「当前仍在超卖区」，故再加末根现值闸。
+     阈值单一真源 = TD_STRAT_B_RULE.jMax（=10，与生命周期台 §409 J 极值带严格<10 同值）；
+     jB.j 是扫描期 tdJLowPairOf 已算好的末根 J（零二次依赖、零新增请求）；
+     日K派生 → jB 缺失 / 末根 J 缺失（KDJ 样本不足）严格剔除计 na，不放行（与闸② / A 池①②同哲学）。 */
+  function tdStratBJNowFilter(rows){
+    var all = Array.isArray(rows) ? rows : [], pass = [], weak = 0, na = 0;
+    all.forEach(function(r){
+      var jg = (r && r.jB) ? r.jB : null;
+      var j = (jg && jg.j != null && isFinite(jg.j)) ? jg.j : null;
+      if(j == null){ na++; return; }
+      if(j < TD_STRAT_B_RULE.jMax) pass.push(r); else weak++;
+    });
+    return { all: all, pass: pass, weak: weak, na: na };
+  }
+  /* 策略B闸门组：①=入池规则（扫描期 tdZtHitN 已过滤，此处不重复）；②J连续<10 → ②b J现值<10（§403） → ③换手>7% → ④成交额>5亿（③④与 A 池同尺、na 放行披露） */
   function tdPoolGatesB(rows){
     var f1 = tdStratBJFilter(rows || []);
-    var f3 = tdSecActiveFilter(f1.pass);
+    var f2 = tdStratBJNowFilter(f1.pass);   /* §403 闸②b：末根 J 现值 < 10 */
+    var f3 = tdSecActiveFilter(f2.pass);
     var f4 = tdSecAmtFilter(f3.pass);
-    return { f1: f1, f3: f3, f4: f4, pass: f4.pass };
+    return { f1: f1, f2: f2, f3: f3, f4: f4, pass: f4.pass };
   }
 (function(){
   'use strict';
@@ -52849,7 +53021,7 @@ function tdSecSortRows(rows, k, dir, rpsMap){
   }
   /* ★ §390 策略B渲染体（2026-11-30 用户定稿）：与 A 池同宇宙同批日K（一次扫描双入池，零新增请求）。
      入池B = 60日内至少两次收盘涨停（tdZtHitN，ztWin=60 + ztMinN=2，§394 口径；前复权日K口径，除权除息日可能漏判）；
-     闸② J 连续<10 为日K派生 → 缺样本严格剔除计 na 不放行（与 A 池①②闸同哲学）；
+     闸② J 连续<10 + 闸②b J现值<10（§403）均为日K派生 → 缺样本严格剔除计 na 不放行（与 A 池①②闸同哲学）；
      闸③④ 与 A 池同尺（tdSecActiveFilter/tdSecAmtFilter 单一真源，na 放行页脚披露）。
      展示表与 A 池同一渲染器（tdSecRowHtmls），排序态独立（data-poolbd-sort）；不进防守判定、不发信号、不进钉钉。 */
   function tdPoolBodyB(){
@@ -52864,13 +53036,13 @@ function tdSecSortRows(rows, k, dir, rpsMap){
     if(!shown.length){
       /* ★ §393（2026-12-01 用户困惑闭环）：入池范围明示全市场 + 每段漏斗补「过闸 N」——
          J过闸 2 只全过换手闸后卡在成交额≤5亿时，旧文案缺「换手>7% 过闸 2」段，读起来像 2 只凭空消失。 */
-      return '<div class="td-sec-note">策略B无过闸股票（扫描范围 = 全市场 ' + TD_POOLM.uniN + ' 只，剔 ST/退市/北交所；入池B ' + rows.length + ' 只 = 60日内至少两次收盘涨停：J过闸 ' + g.f1.pass.length + '（不满足 ' + g.f1.weak + ' / 日K样本不足剔除 ' + g.f1.na + '）→ 换手>7% 过闸 ' + g.f3.pass.length + '（≤7% ' + g.f3.weak + ' / 缺数放行 ' + g.f3.na + '）→ 成交额>5亿 过闸 ' + g.pass.length + '（≤5亿 ' + g.f4.weak + ' / 缺数放行 ' + g.f4.na + '））——按实留白，不编造。</div>';
+      return '<div class="td-sec-note">策略B无过闸股票（扫描范围 = 全市场 ' + TD_POOLM.uniN + ' 只，剔 ST/退市/北交所；入池B ' + rows.length + ' 只 = 60日内至少两次收盘涨停：J过闸 ' + g.f1.pass.length + '（不满足 ' + g.f1.weak + ' / 日K样本不足剔除 ' + g.f1.na + '）→ J现值<10 过闸 ' + g.f2.pass.length + '（末根已反弹 ' + g.f2.weak + ' / J缺失剔除 ' + g.f2.na + '）→ 换手>7% 过闸 ' + g.f3.pass.length + '（≤7% ' + g.f3.weak + ' / 缺数放行 ' + g.f3.na + '）→ 成交额>5亿 过闸 ' + g.pass.length + '（≤5亿 ' + g.f4.weak + ' / 缺数放行 ' + g.f4.na + '））——按实留白，不编造。</div>';
     }
     function thPB(label, k){
       var on = TD_POOLM.sortKB === k;
       return '<th class="secmd-th' + (on ? ' on' : '') + '" data-poolbd-sort="' + k + '" title="点击排序：升 → 降 → 第三击恢复默认「成交额」降序；空值恒排尾">' + label + (on ? (TD_POOLM.sortDirB > 0 ? ' ▲' : ' ▼') : '') + '</th>';
     }
-    var h = '<div class="td-sec-head" style="margin-top:14px"><span class="td-sec-badge auto">🎯 策略B · 涨停超跌低J（60日内≥2次涨停 + 3日内J连续2天<10 + 换手>7% + 成交额>5亿）</span></div>';
+    var h = '<div class="td-sec-head" style="margin-top:14px"><span class="td-sec-badge auto">🎯 策略B · 涨停超跌低J（60日内≥2次涨停 + 3日内J连续2天<10 + J现值<10 + 换手>7% + 成交额>5亿）</span></div>';
     h += '<div class="td-sec-mwrap"><table><thead><tr>' +
       thPB('代码','code') + thPB('名称','name') + thPB('板块','sec') + thPB('板块阶段','stage') + thPB('价格','price') + thPB('涨幅','pct') + thPB('8日最大','gain8') + thPB('成交额','amt') + thPB('量比','lb') + thPB('换手率','turn') +
       thPB('RPS60','rps') + thPB('乖离率','b5') + thPB('生命周期','life') + thPB('SuperTrend','st') +
@@ -52879,11 +53051,12 @@ function tdSecSortRows(rows, k, dir, rpsMap){
     h += tdSecRowHtmls(shown, tdSecRpsMap(null), true).join('');
     var foot = '漏斗B：全市场宇宙 ' + TD_POOLM.uniN + ' 只（剔 ST/退市/北交所，逐只日K判 60日内涨停）→ 入池B（60日内至少两次收盘涨停）<b>' + rows.length + '</b> 只' +
       ' → ② 3日内J至少连续2天<10 ' + g.f1.pass.length + '（不满足 ' + g.f1.weak + ' / 日K样本不足剔除 ' + g.f1.na + '）' +
+      ' → ②b J现值<10 过闸 ' + g.f2.pass.length + '（末根已反弹 ' + g.f2.weak + ' / J缺失剔除 ' + g.f2.na + '）' +
       ' → ③ 换手>7% ' + g.f3.pass.length + '（≤7% ' + g.f3.weak + ' / 缺数放行 ' + g.f3.na + '）' +
       ' → ④ 成交额>5亿 过闸 <b style="color:#f0453a">' + g.pass.length + '</b>（≤5亿 ' + g.f4.weak + ' / 缺数放行 ' + g.f4.na + '）' +
       ' · 闸③④与 A 池/成分股清单同一把尺（TD_ACTIVE_RULE/TD_AMT_RULE 单一真源，na 放行只计数）' +
       ' · 涨停判定 = 收盘价 ≥ 涨停价（涨停价=昨收×1.1/1.2 四舍五入到分，容差 0.005 元；板别按代码段 ztLimitOf 判定，不用涨幅阈值猜板；前复权日K口径，除权除息日可能漏判，与「8日最大」同源同限）' +
-      ' · J 序列 = kdjSeries(9,3,3) 经典参数，末 3 根内存在相邻两根 J<10（严格小于）；日K<12 根剔除不冒充' +
+      ' · J 序列 = kdjSeries(9,3,3) 经典参数，末 3 根内存在相邻两根 J<10（严格小于）+ 末根 J 现值<10（§403 闸②b，相邻对命中但末根已反弹的票不再过闸）；日K<12 根剔除不冒充' +
       ' · 与持仓/自选池无关 · 不进防守判定、不发信号、不进钉钉。';
     return h + '</tbody></table></div><div class="td-sec-note">' + foot + '</div>';
   }
@@ -52911,10 +53084,10 @@ function tdSecSortRows(rows, k, dir, rpsMap){
         if(i >= total){
           TD_POOLM.scanning = false; TD_POOLM.done = 1;
           TD_POOLM.prog = '已入池 A ' + TD_POOLM.rows.length + ' · B ' + (TD_POOLM.rowsB || []).length + ' / 宇宙 ' + total;
-          /* ★ §390 B 池先过闸②（J 连续<10，纯日K派生、无需快照）→ 只给②过闸行补快照（③④闸 turn/amt 输入），快照请求量最小化；A/B 同对象按 code 去重防双拉 */
+          /* ★ §390 B 池先过闸②+②b（J 连续<10 + J现值<10，纯日K派生、无需快照）→ 只给②b 过闸行补快照（③④闸 turn/amt 输入），快照请求量最小化；A/B 同对象按 code 去重防双拉（§403：f2.pass = ②∧②b 全过） */
           var gB = tdPoolGatesB(TD_POOLM.rowsB || []);
           var fillRows = [], fseen = {};
-          TD_POOLM.rows.concat(gB.f1.pass).forEach(function(r){ if(r && r.code && !fseen[r.code]){ fseen[r.code] = 1; fillRows.push(r); } });
+          TD_POOLM.rows.concat(gB.f2.pass).forEach(function(r){ if(r && r.code && !fseen[r.code]){ fseen[r.code] = 1; fillRows.push(r); } });
           tdSecSnapFill(fillRows).then(function(fill){
             TD_POOLM.snapN = (fill && fill.filled) || 0;
             /* §381 量比末级兜底：腾讯 a49 没接住的行用扫描留底日K算 今量/5日均量（用完即清防占内存）；§390 fillRows = A 全量 ∪ B②过闸（同对象去重） */

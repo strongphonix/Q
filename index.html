@@ -54246,10 +54246,9 @@ var POOL_RULE = { uniMax: 6500, upMin: 8, winN: 20, batch: 6, gapMs: 30 };   /* 
     }
     var h = '<div class="td-sec-head" style="margin-top:14px"><span class="td-sec-badge auto">🎯 策略C · 低吸（MA20≥MA60 + 收盘≥MA20 + BIAS5 -6%~+3% + 缩量 + 换手2%~10% + 板块≥' + g.gate + '家）</span></div>';
     h += '<div class="td-sec-mwrap"><table><thead><tr>' +
-      thPC('代码','code') + thPC('名称','name') + thPC('板块','sec') + thPC('板块阶段','stage') + thPC('价格','price') + thPC('涨幅','pct') +
-      thPC('乖离率','b5') + thPC('成交额','amt') + thPC('量比','lb') + thPC('换手率','turn') + thPC('RPS60','rps') +
-      thPC('20日最大','gain8') + thPC('生命周期','life') + thPC('SuperTrend','st') + thPC('动量T/P','mom') + thPC('MA5斜率','ma5sl') +
-      thPC('MA5','ma5') + thPC('MA20','ma20') + thPC('MA60','ma60') + thPC('防守状态','def') + thPC('四指标','s4k') +
+      thPC('代码','code') + thPC('名称','name') + thPC('板块','sec') + thPC('板块阶段','stage') + thPC('价格','price') + thPC('涨幅','pct') + thPC('20日最大','gain8') + thPC('成交额','amt') + thPC('量比','lb') + thPC('换手率','turn') +
+      thPC('RPS60','rps') + thPC('乖离率','b5') + thPC('J值','jnow') + thPC('生命周期','life') + thPC('SuperTrend','st') +   /* ★ §404：C 池表头对齐 A/B 池（乖离率后新增 J值），修复原表头与 tdSecRowHtmls 行序错位 */
+      thPC('动量T/P','mom') + thPC('MA5斜率','ma5sl') + thPC('MA5','ma5') + thPC('MA20','ma20') + thPC('MA60','ma60') + thPC('防守状态','def') + thPC('四指标','s4k') +
       thPC('卖点信号','sig') + thPC('量能/周线/资金','vol') + '</tr></thead><tbody>';
     h += tdSecRowHtmls(shown, tdSecRpsMap(null), true).join('');
     var foot = '漏斗C：入池C <b>' + rows.length + '</b> 只（扫描期已过：MA20≥MA60 / 收盘≥MA20 / BIAS5 ' + TD_C_RULE.biasMin + '%~+' + TD_C_RULE.biasMax + '% / 未连续两日破5日线 / 近' + TD_C_RULE.ztWin + '日≥1次涨停）' +

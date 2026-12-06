@@ -29251,10 +29251,17 @@ function holdsRead(){
   try { v = lsGet('wb_hold_v1', []); } catch(e){ v = []; }
   var dirty = Object.prototype.toString.call(v) !== '[object Array]';
   if(dirty) v = [];
-  var clean = [];
+  var clean = [], seenC = {};
   (v || []).forEach(function(h){
-    if(h && typeof h === 'object' && h.code != null && String(h.code).replace(/\D/g, '').length > 0) clean.push(h);
-    else dirty = true;
+    if(!(h && typeof h === 'object' && h.code != null && String(h.code).replace(/\D/g, '').length > 0)){ dirty = true; return; }
+    /* ★ 2026-12-06：代码归一（sh600337 / 600337.SH → 600337）+ 同码合并 ——
+       7.16 持仓看板与防守面板从此吃同一份集合，两处行数一致（用户报障「上下数量不一致」）。 */
+    var dg = String(h.code).replace(/\D/g, '');
+    var c = (dg.length > 6) ? dg.slice(-6) : dg;
+    if(seenC[c]){ dirty = true; return; }
+    seenC[c] = 1;
+    if(String(h.code) !== c) dirty = true;
+    clean.push(String(h.code) === c ? h : Object.assign({}, h, { code: c }));
   });
   try { if(dirty) lsSet('wb_hold_v1', clean); } catch(eW){ }
   return clean;
@@ -55281,11 +55288,12 @@ var TD_STRAT_B_RULE = { ztWin: 60, ztMinN: 2, jMax: 10, jStreak: 2, jWinN: 3, zt
         '<td class="mono">' + (r.amt != null ? r.amt.toFixed(2) + '<span style="color:#8d99b8;font-size:10px"> 亿</span>' : '<span style="color:#64748b">—</span>') + '</td>' +
         '<td class="mono">' + (r.lb != null ? r.lb.toFixed(2) : '<span style="color:#64748b">—</span>') + '</td>' +
         '<td class="mono">' + (r.turn != null ? r.turn.toFixed(2) + '%' : '<span style="color:#64748b">—</span>') + '</td>' +
-        '<td>' + rpsHtml + '</td><td>' + b5Html + '</td><td>' + jNowHtml + '</td>' + lifeH +   /* ★ §404 J值列 */
+        '<td>' + rpsHtml + '</td><td>' + b5Html + '</td><td>' + jNowHtml + '</td>'
+        + '<td><span class="td-def ' + (j.lvl || 'ln') + '">' + esc(j.lvlTxt || '—') + '</span></td>' +
+        + lifeH +   /* ★ §404 J值列 */
         tdStHtml(x.stST) +
         '<td>' + momHtml + '</td><td>' + slHtml + '</td>' +
         '<td>' + fmtMa(j.ma5, j.dist5) + '</td><td>' + fmtMa(j.ma20, j.dist20) + '</td><td>' + fmtMa(j.ma60, j.dist60) + '</td>' +
-        '<td><span class="td-def ' + (j.lvl || 'ln') + '">' + esc(j.lvlTxt || '—') + '</span></td>' +
         '<td>' + s4kHtml + '</td><td>' + sigsHtml + '</td><td>' + volHtml + '</td></tr>');
     });
     return out;
@@ -55326,8 +55334,8 @@ var TD_STRAT_B_RULE = { ztWin: 60, ztMinN: 2, jMax: 10, jStreak: 2, jWinN: 3, zt
     var rpm = tdSecRpsMap(TD_SECM.rpsLocal);
     var h = '<div class="td-sec-mwrap"><table><thead><tr>' +
       thSec('代码','code') + thSec('名称','name') + thSec('板块','sec') + thSec('板块阶段','stage') + thSec('价格','price') + thSec('涨幅','pct') + thSec('成交额','amt') + thSec('量比','lb') + thSec('换手率','turn') +
-      thSec('RPS60','rps') + thSec('乖离率','b5') + thSec('J值','jnow') + thSec('生命周期','life') + thSec('SuperTrend','st') +   /* ★ §404 */
-      thSec('动量T/P','mom') + thSec('MA5斜率','ma5sl') + thSec('MA5','ma5') + thSec('MA20','ma20') + thSec('MA60','ma60') + thSec('防守状态','def') + thSec('四指标','s4k') +
+      thSec('RPS60','rps') + thSec('乖离率','b5') + thSec('J值','jnow') + thSec('防守状态','def') + thSec('生命周期','life') + thSec('SuperTrend','st') +   /* ★ §404 */
+      thSec('动量T/P','mom') + thSec('MA5斜率','ma5sl') + thSec('MA5','ma5') + thSec('MA20','ma20') + thSec('MA60','ma60') + thSec('四指标','s4k') +
       thSec('卖点信号','sig') + thSec('量能/周线/资金','vol') + '</tr></thead><tbody>';
     h += tdSecRowHtmls(rows, rpm, false).join('');   /* §377 抽公共行渲染：与候选池同一把尺（原 51150~51216 循环原样迁移） */
     var foot = '仅显示 <b style="color:#f0453a">SuperTrend 多头 + MA20≥MA60 + 换手>7% + 成交额>5亿</b> <b>' + rows.length + '</b> 只 / 原始 ' + all.length + ' 只（ST多头 ' + flt1.bulls.length + ' 只 → 第二闸过滤：均线未多头 ' + flt.weak + ' / 均线取数不足 ' + flt.na2 + ' → 第三闸过滤：换手≤7% ' + flt.actWeak + ' / 换手取数不足 ' + flt.actNa + '（放行展示）→ §382 第四闸过滤：成交额≤5亿 ' + flt.amtWeak + ' / 成交额取数不足 ' + flt.amtNa + '（放行展示）；ST空头 ' + flt.bear + ' / ST取数不足 ' + flt.na + '；<b style="color:#fcd34d">与持仓/自选池无关</b>）（默认成交额降序；§360 点表头可按任意列排序：升▲ → 降▼ → 第三击恢复默认；全局按代码去重、空值恒排尾、缺数留「—」）· 来源：板块码成分股 + 行业名 + 今日涨停池，30 分钟缓存。' +
@@ -55626,8 +55634,8 @@ var POOL_RULE = { uniMax: 6500, upMin: 8, winN: 20, batch: 6, gapMs: 30 };   /* 
     }
     var h = '<div class="td-sec-mwrap"><table><thead><tr>' +
       thP('代码','code') + thP('名称','name') + thP('板块','sec') + thP('板块阶段','stage') + thP('价格','price') + thP('涨幅','pct') + thP('20日最大','gain8') + thP('成交额','amt') + thP('量比','lb') + thP('换手率','turn') +
-      thP('RPS60','rps') + thP('乖离率','b5') + thP('J值','jnow') + thP('生命周期','life') + thP('SuperTrend','st') +   /* ★ §404 */
-      thP('动量T/P','mom') + thP('MA5斜率','ma5sl') + thP('MA5','ma5') + thP('MA20','ma20') + thP('MA60','ma60') + thP('防守状态','def') + thP('四指标','s4k') +
+      thP('RPS60','rps') + thP('乖离率','b5') + thP('J值','jnow') + thP('防守状态','def') + thP('生命周期','life') + thP('SuperTrend','st') +   /* ★ §404 */
+      thP('动量T/P','mom') + thP('MA5斜率','ma5sl') + thP('MA5','ma5') + thP('MA20','ma20') + thP('MA60','ma60') + thP('四指标','s4k') +
       thP('卖点信号','sig') + thP('量能/周线/资金','vol') + '</tr></thead><tbody>';
     h += tdSecRowHtmls(shown, tdSecRpsMap(null), true).join('');
     var _p1 = tdP1Lines();
@@ -55680,8 +55688,8 @@ var POOL_RULE = { uniMax: 6500, upMin: 8, winN: 20, batch: 6, gapMs: 30 };   /* 
       '<span style="font-size:11px;color:#8d99b8">' + esc(envTxt) + esc(narrowTxt) + '</span></div>';
     h += '<div class="td-sec-mwrap"><table><thead><tr>' +
       thPB('代码','code') + thPB('名称','name') + thPB('板块','sec') + thPB('板块阶段','stage') + thPB('价格','price') + thPB('涨幅','pct') + thPB('20日最大','gain8') + thPB('成交额','amt') + thPB('量比','lb') + thPB('换手率','turn') +
-      thPB('RPS60','rps') + thPB('乖离率','b5') + thPB('J值','jnow') + thPB('生命周期','life') + thPB('SuperTrend','st') +
-      thPB('动量T/P','mom') + thPB('MA5斜率','ma5sl') + thPB('MA5','ma5') + thPB('MA20','ma20') + thPB('MA60','ma60') + thPB('防守状态','def') + thPB('四指标','s4k') +
+      thPB('RPS60','rps') + thPB('乖离率','b5') + thPB('J值','jnow') + thPB('防守状态','def') + thPB('生命周期','life') + thPB('SuperTrend','st') +
+      thPB('动量T/P','mom') + thPB('MA5斜率','ma5sl') + thPB('MA5','ma5') + thPB('MA20','ma20') + thPB('MA60','ma60') + thPB('四指标','s4k') +
       thPB('卖点信号','sig') + thPB('量能/周线/资金','vol') + '</tr></thead><tbody>';
     h += tdSecRowHtmls(shown, tdSecRpsMap(null), true).join('');
     var foot = '漏斗B：宇宙 ' + TD_POOLM.uniN + ' 只（剔 ST/退市/北交所，逐只日K判 60日内涨停 + 最近涨停≤' + TD_STRAT_B_RULE.lastZtMax + ' 日）→ 入池B <b>' + rows.length + '</b> 只' +
@@ -55759,8 +55767,8 @@ var POOL_RULE = { uniMax: 6500, upMin: 8, winN: 20, batch: 6, gapMs: 30 };   /* 
     var h = '<div class="td-sec-head" style="margin-top:14px"><span class="td-sec-badge auto">🎯 策略C · 低吸（MA20≥MA60 + 收盘≥MA20 + BIAS5 -6%~+3% + 缩量 + 换手2%~10% + 板块≥' + g.gate + '家）</span></div>';
     h += '<div class="td-sec-mwrap"><table><thead><tr>' +
       thPC('代码','code') + thPC('名称','name') + thPC('板块','sec') + thPC('板块阶段','stage') + thPC('价格','price') + thPC('涨幅','pct') + thPC('20日最大','gain8') + thPC('成交额','amt') + thPC('量比','lb') + thPC('换手率','turn') +
-      thPC('RPS60','rps') + thPC('乖离率','b5') + thPC('J值','jnow') + thPC('生命周期','life') + thPC('SuperTrend','st') +   /* ★ §404：C 池表头对齐 A/B 池（乖离率后新增 J值），修复原表头与 tdSecRowHtmls 行序错位 */
-      thPC('动量T/P','mom') + thPC('MA5斜率','ma5sl') + thPC('MA5','ma5') + thPC('MA20','ma20') + thPC('MA60','ma60') + thPC('防守状态','def') + thPC('四指标','s4k') +
+      thPC('RPS60','rps') + thPC('乖离率','b5') + thPC('J值','jnow') + thPC('防守状态','def') + thPC('生命周期','life') + thPC('SuperTrend','st') +   /* ★ §404：C 池表头对齐 A/B 池（乖离率后新增 J值），修复原表头与 tdSecRowHtmls 行序错位 */
+      thPC('动量T/P','mom') + thPC('MA5斜率','ma5sl') + thPC('MA5','ma5') + thPC('MA20','ma20') + thPC('MA60','ma60') + thPC('四指标','s4k') +
       thPC('卖点信号','sig') + thPC('量能/周线/资金','vol') + '</tr></thead><tbody>';
     h += tdSecRowHtmls(shown, tdSecRpsMap(null), true).join('');
     var foot = '漏斗C：入池C <b>' + rows.length + '</b> 只（扫描期已过：MA20≥MA60 / 收盘≥MA20 / BIAS5 ' + TD_C_RULE.biasMin + '%~+' + TD_C_RULE.biasMax + '% / 未连续两日破5日线 / 近' + TD_C_RULE.ztWin + '日≥1次涨停）' +
@@ -55912,8 +55920,9 @@ var POOL_RULE = { uniMax: 6500, upMin: 8, winN: 20, batch: 6, gapMs: 30 };   /* 
 
   function tdPool(){
     var out = [], seen = {};
-    try { (lsGet('wb_hold_v1', []) || []).forEach(function(h){
-      var c = String((h && h.code) || '').replace(/\D/g, '').slice(-6);
+    try { holdsRead().forEach(function(h){
+      var dg = String((h && h.code) || '').replace(/\D/g, '');
+      var c = dg.length > 6 ? dg.slice(-6) : dg;
       if(!/^\d{6}$/.test(c) || seen[c]) return;
       seen[c] = 1;
       out.push({ code: c, name: String((h && h.name) || c), src: 'hold' });
@@ -56754,18 +56763,28 @@ var POOL_RULE = { uniMax: 6500, upMin: 8, winN: 20, batch: 6, gapMs: 30 };   /* 
         '<td>' + rpsHtml + '</td>' +
         '<td>' + b5Html + '</td>' +                       /* §358 乖离率 BIAS5 */
         '<td>' + jHtmlM + '</td>' +                       /* ★ §404 J值列 */
+        '<td><span class="td-def ' + j.lvl + '" title="5日线持股法：收盘不破5日线=持有 / 连续两日低于5日线=减半 / 破10日线=清仓警报；MA20 生命线=连续两日收盘下破即有效破位">' + esc(j.lvlTxt || '—') + '</span></td>' +   /* ★ 2026-12-06 防守状态移到 J值 之后 */
         lifeHtml +                                        /* §358 生命周期阶段（lifeCell 自带 <td class=ls-c>） */
         tdStHtml(it.stST) +                                     /* §361 SuperTrend（生命周期工作台同款） */
         '<td>' + momHtml + '</td>' +
         '<td>' + slHtml + '</td>' +
         '<td>' + fmtMa(j.ma5, j.dist5) + '</td><td>' + fmtMa(j.ma10, j.dist10) + '</td><td>' + fmtMa(j.ma20, j.dist20) + '</td>' +
-        '<td><span class="td-def ' + j.lvl + '" title="5日线持股法：收盘不破5日线=持有 / 连续两日低于5日线=减半 / 破10日线=清仓警报；MA20 生命线=连续两日收盘下破即有效破位">' + esc(j.lvlTxt || '—') + '</span></td>' +
         '<td>' + s4kHtml + '</td>' +
         '<td>' + sigsHtml + '</td>' +
         '<td>' + volHtml + '</td>' +
         '<td class="td-act">' + esc(act || '—') + '</td>' +
         '<td><button class="td-del" type="button" data-c="' + it.code + '" data-s="' + it.src + '" title="两步确认删除：从' + (it.src === 'hold' ? '7.16 个人持仓（wb_hold_v1）' : '自选池（wb_watch_v1）') + '移除 —— 第一次点变「确认?」，6 秒内再点生效；不可撤销，另一份池不受影响">✕</button></td></tr>');
     });
+    /* ★ 2026-12-06：自选行前插一条分隔行 —— 上半段＝持仓（与 7.16 看板逐行一一对应），下半段＝自选（不进防守判定） */
+    (function(){
+      var wi = -1, wn = 0;
+      for(var i2 = 0; i2 < rows.length; i2++){ if(rows[i2].indexOf('td-src watch') >= 0){ if(wi < 0) wi = i2; wn++; } }
+      if(wi > 0){
+        rows.splice(wi, 0, '<tr><td colspan="25" style="padding:4px 8px;font-size:11px;color:#8d99b8;background:rgba(148,163,184,.07);border-top:1px dashed rgba(148,163,184,.35)">'
+          + '↑ 持仓 ' + (rows.filter(function(x){ return x.indexOf('td-src hold') >= 0; }).length) + ' 只（与上方 7.16 持仓看板一一对应）　｜　↓ 自选 ' + wn + ' 只（仅展示，不进防守判定、不计入持仓）'
+          + '</td></tr>');
+      }
+    })();
     /* §272 表头：☑ 全选 + 数据列全部可点排序（升 ▲ → 降 ▼ → 第三击恢复默认池序） */
     function thH(label, k){
       var on = TD_SORT.k === k;
@@ -56775,8 +56794,8 @@ var POOL_RULE = { uniMax: 6500, upMin: 8, winN: 20, batch: 6, gapMs: 30 };   /* 
     var html = '<div style="overflow:auto;max-height:520px"><table><thead><tr>' +
       '<th title="勾选后点工具栏「🗑 删除选中」批量移除（持仓/自选各删各的池，不连坐）"><input type="checkbox" class="td-cball"' + (allSel ? ' checked' : '') + '></th>' +
       thH('池', 'src') + thH('名称', 'name') + thH('行业', 'ind') + thH('板块阶段', 'stage') + thH('现价', 'price') + thH('成交额', 'amt') + thH('量比', 'lb') + thH('换手率', 'turn') + thH('RPS', 'rps') +
-      thH('乖离率', 'b5') + thH('J值', 'jnow') + thH('生命周期', 'life') + thH('SuperTrend', 'st') + thH('动量T/P', 'mom') +   /* ★ §404 */
-      thH('MA5斜率', 'ma5sl') + thH('MA5', 'ma5') + thH('MA10', 'ma10') + thH('MA20', 'ma20') + thH('防守状态', 'def') + thH('四指标', 's4k') +
+      thH('乖离率', 'b5') + thH('J值', 'jnow') + thH('防守状态', 'def') + thH('生命周期', 'life') + thH('SuperTrend', 'st') + thH('动量T/P', 'mom') +   /* ★ §404 */
+      thH('MA5斜率', 'ma5sl') + thH('MA5', 'ma5') + thH('MA10', 'ma10') + thH('MA20', 'ma20') + thH('四指标', 's4k') +
       thH('卖点信号', 'sig') + thH('量能/周线/资金', 'vol') + thH('操作（优先级自上）', 'act') +
       '<th>删</th></tr></thead><tbody>' +
       rows.join('') + '</tbody></table></div>' +

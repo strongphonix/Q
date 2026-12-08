@@ -55069,10 +55069,18 @@ var TD_STRAT_B_RULE = { ztWin: 60, ztMinN: 2, jMax: 10, jStreak: 2, jWinN: 3, zt
     return (j != null && prev != null && isFinite(j) && isFinite(prev)
       && prev < TD_STRAT_B_RULE.jMax && j > prev) ? true : false;
   }
+  /* ★ 2026-12-08（用户指令）：J 在 10 上方继续抬升 —— 昨日 J > 10（严格大于）且 今日 J > 昨日 J。
+     与 tdJIsTurn 互为镜像：低位拐头（<10 抬头）走橙色；本谓词管 >10 之后的延续上行，走粉色。 */
+  function tdJIsRising(j, prev){
+    return (j != null && prev != null && isFinite(j) && isFinite(prev)
+      && prev > TD_STRAT_B_RULE.jMax && j > prev) ? true : false;
+  }
   function tdJColorOf(j, prev){
     if(j == null || !isFinite(j)) return '#64748b';
-    if(tdJIsTurn(j, prev)) return '#fb923c';                       /* 低位拐头 → 橙 */
-    return (j < TD_STRAT_B_RULE.jMax) ? '#26c281' : (j > 90 ? '#f0453a' : '#e2e8f0');
+    if(tdJIsTurn(j, prev)) return '#fb923c';                       /* 低位拐头（昨J<10 且 今J>昨J）→ 橙 */
+    if(j > 90) return '#f0453a';                                   /* 超买区 → 红（风险警示优先于粉，不被覆盖） */
+    if(tdJIsRising(j, prev)) return '#f472b6';                    /* ★ 昨J>10 且 今J>昨J → 粉（10 上方继续抬升） */
+    return (j < TD_STRAT_B_RULE.jMax) ? '#26c281' : '#e2e8f0';
   }
   /* 闸②过滤：jB 未算出（日K样本不足）→ 严格剔除计 na（与 A 池①②日K派生闸同哲学）；jB.ok 才过 */
   function tdStratBJFilter(rows){
@@ -55326,9 +55334,11 @@ var TD_STRAT_B_RULE = { ztWin: 60, ztMinN: 2, jMax: 10, jStreak: 2, jWinN: 3, zt
       /* ★ §404 J值列（紧跟乖离率后）：末根 KDJ J = 3K−2D（tdJLastOf 同尺）；<10 超卖绿 / >90 超买红（与生命周期台 §409 带色同读法）；缺数留「—」不当 0 */
       var jNow = x.jLast, jPrev = x.jPrev;
       var jTurn = tdJIsTurn(jNow, jPrev);
+      var jRise = tdJIsRising(jNow, jPrev);
       var jNowHtml = (jNow == null || !isFinite(+jNow)) ? '<span style="color:#64748b" title="J 值未算出（日K不足 ' + KDJ_RULE.minBars + ' 根 / 取数失败）——按实留白，不当 0">—</span>'
         : '<span class="mono" style="font-weight:700;color:' + tdJColorOf(jNow, jPrev) + '" title="KDJ J 值（9,3,3 末根）= 3K−2D；<' + TD_STRAT_B_RULE.jMax + ' 超卖区（绿，策略B 闸②同一线）/ >90 超买区（红）'
           + (jTurn ? '；★ 橙色 = 昨 J ' + (+jPrev).toFixed(1) + ' < ' + TD_STRAT_B_RULE.jMax + ' 且 今 J ' + (+jNow).toFixed(1) + ' 拐头向上（策略B 闸① 同一判据）' : '')
+          + (jRise ? '；★ 粉色 = 昨 J ' + (+jPrev).toFixed(1) + ' > ' + TD_STRAT_B_RULE.jMax + ' 且 今 J ' + (+jNow).toFixed(1) + ' 继续上行（10 上方抬升）' : '')
           + '；日K不足 ' + KDJ_RULE.minBars + ' 根留「—」；只读展示">' + jNow.toFixed(1) + '</span>';
       /* 生命周期（走全站 lifeCell + 泵，日K进 kCacheL 后自动判出，不占泵预算） */
       var lifeH = lifeCell(lifeBarsOf(r.code), lifeCtxOf(r.code, r.name, (x.st && x.st.ind) || r.sec, (r.price == null ? null : r.price), { turn: (r.turn == null ? null : r.turn) }));
@@ -56825,9 +56835,11 @@ var POOL_RULE = { uniMax: 6500, upMin: 8, winN: 20, batch: 6, gapMs: 30 };   /* 
       /* ★ §404 J值列（紧跟乖离率后）：末根 KDJ J = 3K−2D（tdJLastOf 同尺，it.jLast 预计算）；<10 超卖绿 / >90 超买红；缺数留「—」不当 0 */
       var jNowM = it.jLast, jPrevM = it.jPrev;
       var jTurnM = tdJIsTurn(jNowM, jPrevM);
+      var jRiseM = tdJIsRising(jNowM, jPrevM);
       var jHtmlM = (jNowM == null || !isFinite(+jNowM)) ? '<span style="color:#64748b" title="J 值未算出（日K不足 ' + KDJ_RULE.minBars + ' 根 / 取数失败）——按实留白，不当 0">—</span>'
         : '<span class="mono" style="font-weight:700;color:' + tdJColorOf(jNowM, jPrevM) + '" title="KDJ J 值（9,3,3 末根）= 3K−2D；<' + TD_STRAT_B_RULE.jMax + ' 超卖区（绿，策略B 闸②同一线）/ >90 超买区（红）'
           + (jTurnM ? '；★ 橙色 = 昨 J ' + (+jPrevM).toFixed(1) + ' < ' + TD_STRAT_B_RULE.jMax + ' 且 今 J ' + (+jNowM).toFixed(1) + ' 拐头向上（策略B 闸① 同一判据）' : '')
+          + (jRiseM ? '；★ 粉色 = 昨 J ' + (+jPrevM).toFixed(1) + ' > ' + TD_STRAT_B_RULE.jMax + ' 且 今 J ' + (+jNowM).toFixed(1) + ' 继续上行（10 上方抬升）' : '')
           + '；日K不足 ' + KDJ_RULE.minBars + ' 根留「—」；只读展示">' + jNowM.toFixed(1) + '</span>';
       /* §361：原四个分维度打分列已删除，替换为下方单列 SuperTrend（逐字移植生命周期台 §318/§322） */
       /* §358 生命周期阶段列：复用全站 lifeCell/lifeBarsOf/lifeCtxOf 漏斗 + lifePump 泵（零新增请求） */

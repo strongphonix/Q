@@ -43508,6 +43508,69 @@ function wtPrevMapRowHtml(){
      · 量价配合：放量且涨跌比 ≥1.00（量能格只判容量、不判方向；方向由本格反向校验，拆分见 2026-12-04 二次指令）
      · 涨跌比 ≥0.70（本台既有线，与三灯 c1 同一把尺；≥1.5 记「强」）
    纪律：缺数一律「缺数」，既不点亮也不判否；结论只印档位，不给推导。 */
+/* ★ §416 开仓五问（2026-12-07 用户指令「这五问有没有做亮灯？没有就做一下」）
+   低吸口径的开仓门槛，与「环境十一线」分开：十一线判「今天环境够不够格」（涨跌比 0.70 线），
+   这里判「今天能不能开新仓」，五条都是硬线，缺一条就降一档，不与十一线互相顶替。
+     ① 涨跌比 ≥1.00（广度不打折：涨家数至少等于跌家数）
+     ② 跌停 ≤10 家（两位数 = 批量出货还在进行）
+     ③ 大面 ≤10 家（10cm ≤−10% / 20cm ≤−15% / 30cm ≤−20%，含跌停）
+     ④ 核按钮 ≤5%（占昨停：不计成本砸盘的占比）
+     ⑤ 上证现价 ≥ MA20（生命线之上，均线与 §415 同一份新浪日K，盘中不漂移）
+   结论：≥4 正常做｜2–3 试错 ≤2 成｜≤1 不开。
+   语义：A股红=多 —— 达标亮红、未达不亮、缺数空心圈（不冒充达标）。 */
+function wtOpen5RowHtml(){
+  var mb = null; try { mb = mktBreadth(); } catch(e1){ mb = null; }
+  var x = null; try { x = wtSurgeStat(); } catch(e2){ x = null; }
+  var MA = null; try { MA = idxMaCalc(); } catch(e3){ MA = null; }
+  var upr = (mb && mb.dn > 0) ? (mb.up / mb.dn) : null;
+  var dt = (x && x.dt != null) ? x.dt : null;
+  var face = (x && x.faceOk && x.face != null) ? x.face : null;
+  var nuke = (x && x.nuke != null) ? x.nuke : null;
+  var prevN = (x && x.prevN) ? x.prevN : 0;
+  var np = (nuke != null && prevN > 0) ? (nuke / prevN * 100) : null;
+  var priceNow = null;
+  try { var a0 = (D && D.idx) ? D.idx['sh000001'] : null; priceNow = a0 ? parseFloat(a0[3]) : null; } catch(e4){ priceNow = null; }
+  var ma20 = (MA && MA.ma20 != null) ? MA.ma20 : null;
+  var maOk = (priceNow != null && isFinite(priceNow) && ma20 != null) ? (priceNow >= ma20) : null;
+
+  var L = [
+    { k: '涨跌比', raw: (upr == null ? '—' : (upr >= 10 ? upr.toFixed(0) : upr.toFixed(2))), line: '线 ≥1.00',
+      ok: (upr == null ? null : (upr >= 1.0)) },
+    { k: '跌停', raw: (dt == null ? '—' : dt + '家'), line: '线 ≤10 家', ok: (dt == null ? null : (dt <= 10)) },
+    { k: '大面', raw: (face == null ? '—' : face + '家'), line: '线 ≤10 家', ok: (face == null ? null : (face <= 10)) },
+    { k: '核按钮', raw: (np == null ? '—' : np.toFixed(1) + '%'), line: '线 ≤5%', ok: (np == null ? null : (np <= 5)) },
+    { k: '上证·MA20', raw: (maOk == null ? '—' : (priceNow >= ma20 ? '+' : '') + (priceNow - ma20).toFixed(2)), line: '线 现价 ≥ MA20',
+      ok: maOk }
+  ];
+  var on = 0; L.forEach(function(o){ if(o.ok === true) on++; });
+  var vd, vc, vb, vborder;
+  if(on >= 4){ vd = '正常做'; vc = '#ffb4ae'; vb = 'rgba(240,69,58,.10)'; vborder = 'rgba(240,69,58,.45)'; }
+  else if(on >= 2){ vd = '试错 ≤2 成'; vc = '#fcd34d'; vb = 'rgba(251,191,36,.08)'; vborder = 'rgba(251,191,36,.35)'; }
+  else { vd = '不开'; vc = '#94a3b8'; vb = 'rgba(148,163,184,.05)'; vborder = 'rgba(148,163,184,.20)'; }
+
+  function chip(o){
+    var li = (o.ok === true), miss = (o.ok === null);
+    var bc = li ? 'rgba(240,69,58,.62)' : (miss ? 'rgba(148,163,184,.16)' : 'rgba(148,163,184,.24)');
+    var bg = li ? 'rgba(240,69,58,.13)' : 'rgba(148,163,184,.04)';
+    var dot = li ? '<span style="width:6px;height:6px;border-radius:50%;background:#f0453a;box-shadow:0 0 6px #f0453a;display:inline-block;flex:0 0 auto"></span>'
+                 : (miss ? '<span style="width:6px;height:6px;border-radius:50%;border:1px solid #475569;display:inline-block;flex:0 0 auto"></span>' : '');
+    return '<span title="' + esc(o.k + '｜' + o.line) + '" style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;'
+      + 'border:1px solid ' + bc + ';background:' + bg + ';white-space:nowrap">' + dot
+      + '<span style="font-size:10.5px;color:' + (li ? '#ffb4ae' : '#7b8798') + '">' + o.k + '</span>'
+      + '<b style="font-size:11.5px;color:' + (li ? '#ffd7d3' : '#94a3b8') + ';font-variant-numeric:tabular-nums">' + o.raw + '</b>'
+      + '<i style="font-style:normal;font-size:9.5px;color:' + (li ? 'rgba(255,180,174,.60)' : '#5b6678') + '">' + o.line + '</i></span>';
+  }
+  return '<div id="wtOpen5" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 8px;padding:6px 9px;'
+    + 'border-radius:8px;border:1px solid ' + vborder + ';background:' + vb + '">'
+    + '<span style="font-size:11px;font-weight:800;color:#cbd5e1;white-space:nowrap">🚪 开仓五问</span>'
+    + '<b style="font-size:13px;color:' + (on >= 4 ? '#f0453a' : '#cbd5e1') + ';font-variant-numeric:tabular-nums">' + on + '/5</b>'
+    + '<span style="font-size:11px;font-weight:700;color:' + vc + ';white-space:nowrap">' + vd + '</span>'
+    + L.map(chip).join('')
+    + '<span style="margin-left:auto;font-size:9.5px;color:#64748b;white-space:nowrap">'
+    + '门槛线（涨跌比 1.00 是开仓线，与下方十一线 0.70 的冰点线不是同一把尺）</span>'
+    + '</div>';
+}
+
 function wtGaugeRowHtml(){
   var S = null; try { S = pmStat410(); } catch(e) { S = null; }
   var x = null; try { x = wtSurgeStat(); } catch(e) { x = null; }
@@ -43890,6 +43953,8 @@ function wtBreadthHtml() {
   return '<div class="wt-breadth" id="wtBreadth" title="' + esc(tips.join('\n\n')) + '">' +
     /* ★ 2026-12-03 用户口径：涨跌比 × 涨停晋级率 → 盘面性质 / 仓位 / 动作（只给结果，不写依据） */
     wtVerdictRowHtml() +
+    /* ★ 2026-12-07 §416：开仓五问（低吸口径硬门槛，判「今天能不能开新仓」） */
+    wtOpen5RowHtml() +
     /* ★ 2026-12-04 §411：大盘环境十条线（达标亮灯，判「够不够格」，不判「比昨天好多少」） */
     wtGaugeRowHtml() +
     /* ★ 2026-12-04 §410：昨 → 今 映射（六项跨日反馈，只印读数） */
@@ -54985,12 +55050,29 @@ var TD_STRAT_B_RULE = { ztWin: 60, ztMinN: 2, jMax: 10, jStreak: 2, jWinN: 3, zt
   /* ★ 2026-12-02 §404（用户指令「防守面板所有的面板中，乖离率后增加kdj的j值」）：末根 KDJ J 提取器 ——
      与 tdJLowPairOf 同一把尺（同映射同 kdjSeries(9,3,3)），供主表 / 成分股清单 / 候选池A/B 四处「J值」列共用；
      bars < KDJ_RULE.minBars（=12，与闸②同一剔除线）→ null，渲染层留「—」不当 0；只读展示，不参与防守判定、不发信号。 */
-  function tdJLastOf(bars){
-    if(!Array.isArray(bars) || bars.length < KDJ_RULE.minBars) return null;
+  /* ★ 2026-12-07：J 值配对提取（末根 + 前一根）+ 配色器 —— 与 tdJLastOf 同源同尺，不另算一套 KDJ。
+     橙色 = 「昨日 J < 10（超卖）且 今日 J > 昨日 J」= 低位拐头（策略B 闸① 的同一判据），
+     用于防守面板把「J 刚抬头」的票一眼挑出来 —— 只改颜色，不改任何判定、不进排序。 */
+  function tdJPairOf(bars){
+    if(!Array.isArray(bars) || bars.length < KDJ_RULE.minBars) return { j: null, prev: null };
     var kl = bars.map(function(b){ return { close: b.c, high: b.h, low: b.l }; });
     var S = kdjSeries(kl), n = S.n;
     var j = (n > 0) ? S.J[n - 1] : null;
-    return (j != null && isFinite(j)) ? j : null;
+    var p = (n > 1) ? S.J[n - 2] : null;
+    return {
+      j: (j != null && isFinite(j)) ? j : null,
+      prev: (p != null && isFinite(p)) ? p : null
+    };
+  }
+  function tdJLastOf(bars){ return tdJPairOf(bars).j; }
+  function tdJIsTurn(j, prev){
+    return (j != null && prev != null && isFinite(j) && isFinite(prev)
+      && prev < TD_STRAT_B_RULE.jMax && j > prev) ? true : false;
+  }
+  function tdJColorOf(j, prev){
+    if(j == null || !isFinite(j)) return '#64748b';
+    if(tdJIsTurn(j, prev)) return '#fb923c';                       /* 低位拐头 → 橙 */
+    return (j < TD_STRAT_B_RULE.jMax) ? '#26c281' : (j > 90 ? '#f0453a' : '#e2e8f0');
   }
   /* 闸②过滤：jB 未算出（日K样本不足）→ 严格剔除计 na（与 A 池①②日K派生闸同哲学）；jB.ok 才过 */
   function tdStratBJFilter(rows){
@@ -55184,7 +55266,9 @@ var TD_STRAT_B_RULE = { ztWin: 60, ztMinN: 2, jMax: 10, jStreak: 2, jWinN: 3, zt
     var x = { st: st, bars: bars };
     x.ma5sl = tdMa5Slope(bars);
     x.s4k = tdS4kOf(bars, r.code);
-    x.jLast = tdJLastOf(bars);   /* ★ §404 J值列：末根 KDJ J（tdJLastOf 同尺），四表共用 */
+    var jpS = tdJPairOf(bars);
+    x.jLast = jpS.j;   /* ★ §404 J值列：末根 KDJ J（tdJPairOf 同尺），四表共用 */
+    x.jPrev = jpS.prev; /* ★ 2026-12-07：前一根 J，供低位拐头染橙 */
     x.stST = tdSuperTrendOf(bars);   /* §361：复用点开时已拉的日K，零新增请求 */
     x.mom = tdMomOf(bars);
     x.gain60 = tdSecGain60(bars);    /* §367：同批日K算 60 日涨幅，供板块内 RPS60 兜底，零新增请求 */
@@ -55240,9 +55324,12 @@ var TD_STRAT_B_RULE = { ztWin: 60, ztMinN: 2, jMax: 10, jStreak: 2, jWinN: 3, zt
       var b5Html = b5 == null ? '<span style="color:#64748b">—</span>'
         : '<span class="mono" style="font-weight:700;color:' + (b5 > S4K_RULE.bias5Over ? '#f0453a' : (b5 > S4K_RULE.bias5Mild ? '#fbbf24' : (b5 < -8 ? '#26c281' : '#8d99b8'))) + '">' + (b5 > 0 ? '+' : '') + b5.toFixed(2) + '%</span>';
       /* ★ §404 J值列（紧跟乖离率后）：末根 KDJ J = 3K−2D（tdJLastOf 同尺）；<10 超卖绿 / >90 超买红（与生命周期台 §409 带色同读法）；缺数留「—」不当 0 */
-      var jNow = x.jLast;
+      var jNow = x.jLast, jPrev = x.jPrev;
+      var jTurn = tdJIsTurn(jNow, jPrev);
       var jNowHtml = (jNow == null || !isFinite(+jNow)) ? '<span style="color:#64748b" title="J 值未算出（日K不足 ' + KDJ_RULE.minBars + ' 根 / 取数失败）——按实留白，不当 0">—</span>'
-        : '<span class="mono" style="font-weight:700;color:' + (jNow < TD_STRAT_B_RULE.jMax ? '#26c281' : (jNow > 90 ? '#f0453a' : '#e2e8f0')) + '" title="KDJ J 值（9,3,3 末根）= 3K−2D；<' + TD_STRAT_B_RULE.jMax + ' 超卖区（绿，策略B 闸②同一线）/ >90 超买区（红）；日K不足 ' + KDJ_RULE.minBars + ' 根留「—」；只读展示">' + jNow.toFixed(1) + '</span>';
+        : '<span class="mono" style="font-weight:700;color:' + tdJColorOf(jNow, jPrev) + '" title="KDJ J 值（9,3,3 末根）= 3K−2D；<' + TD_STRAT_B_RULE.jMax + ' 超卖区（绿，策略B 闸②同一线）/ >90 超买区（红）'
+          + (jTurn ? '；★ 橙色 = 昨 J ' + (+jPrev).toFixed(1) + ' < ' + TD_STRAT_B_RULE.jMax + ' 且 今 J ' + (+jNow).toFixed(1) + ' 拐头向上（策略B 闸① 同一判据）' : '')
+          + '；日K不足 ' + KDJ_RULE.minBars + ' 根留「—」；只读展示">' + jNow.toFixed(1) + '</span>';
       /* 生命周期（走全站 lifeCell + 泵，日K进 kCacheL 后自动判出，不占泵预算） */
       var lifeH = lifeCell(lifeBarsOf(r.code), lifeCtxOf(r.code, r.name, (x.st && x.st.ind) || r.sec, (r.price == null ? null : r.price), { turn: (r.turn == null ? null : r.turn) }));
       /* §361：四个打分列已删除，改一列 SuperTrend；s4 仍供「四指标」总分列使用 */
@@ -56736,9 +56823,12 @@ var POOL_RULE = { uniMax: 6500, upMin: 8, winN: 20, batch: 6, gapMs: 30 };   /* 
           (b5val > 0 ? '+' : '') + b5val.toFixed(2) + '%</span>';
       }
       /* ★ §404 J值列（紧跟乖离率后）：末根 KDJ J = 3K−2D（tdJLastOf 同尺，it.jLast 预计算）；<10 超卖绿 / >90 超买红；缺数留「—」不当 0 */
-      var jNowM = it.jLast;
+      var jNowM = it.jLast, jPrevM = it.jPrev;
+      var jTurnM = tdJIsTurn(jNowM, jPrevM);
       var jHtmlM = (jNowM == null || !isFinite(+jNowM)) ? '<span style="color:#64748b" title="J 值未算出（日K不足 ' + KDJ_RULE.minBars + ' 根 / 取数失败）——按实留白，不当 0">—</span>'
-        : '<span class="mono" style="font-weight:700;color:' + (jNowM < TD_STRAT_B_RULE.jMax ? '#26c281' : (jNowM > 90 ? '#f0453a' : '#e2e8f0')) + '" title="KDJ J 值（9,3,3 末根）= 3K−2D；<' + TD_STRAT_B_RULE.jMax + ' 超卖区（绿，策略B 闸②同一线）/ >90 超买区（红）；日K不足 ' + KDJ_RULE.minBars + ' 根留「—」；只读展示">' + jNowM.toFixed(1) + '</span>';
+        : '<span class="mono" style="font-weight:700;color:' + tdJColorOf(jNowM, jPrevM) + '" title="KDJ J 值（9,3,3 末根）= 3K−2D；<' + TD_STRAT_B_RULE.jMax + ' 超卖区（绿，策略B 闸②同一线）/ >90 超买区（红）'
+          + (jTurnM ? '；★ 橙色 = 昨 J ' + (+jPrevM).toFixed(1) + ' < ' + TD_STRAT_B_RULE.jMax + ' 且 今 J ' + (+jNowM).toFixed(1) + ' 拐头向上（策略B 闸① 同一判据）' : '')
+          + '；日K不足 ' + KDJ_RULE.minBars + ' 根留「—」；只读展示">' + jNowM.toFixed(1) + '</span>';
       /* §361：原四个分维度打分列已删除，替换为下方单列 SuperTrend（逐字移植生命周期台 §318/§322） */
       /* §358 生命周期阶段列：复用全站 lifeCell/lifeBarsOf/lifeCtxOf 漏斗 + lifePump 泵（零新增请求） */
       var lifeHtml = lifeCell(lifeBarsOf(it.code), lifeCtxOf(it.code, it.name, it.ind, (it.price == null ? null : it.price), { turn: (it.turn == null ? null : it.turn) }));
@@ -56806,7 +56896,7 @@ var POOL_RULE = { uniMax: 6500, upMin: 8, winN: 20, batch: 6, gapMs: 30 };   /* 
       '<b>§356 口径：</b>量比 = 今日每分钟均成交量 ÷ 过去 5 日每分钟均成交量（腾讯 a[49]，东财 f10 兜底）；换手率 = 当日成交量 ÷ 流通股本 ×100%（腾讯 a[38]，东财 f8 兜底）；两列只读展示、缺数留「—」不当 0。板块筛选默认全选今日有涨停股的板块（D.zt 聚合，n≥1），可输入板块名覆盖（逗号/空格分隔），只筛本表显示行、不改持仓/自选池、零新增请求；' +
       '<b>§290 口径：</b>四指标列 = s4kScore 本地打分（§290 v4 引擎，与 7.12/7.16/7.30 同一把尺：MA5+KDJ+VOL+回吐 四维加权 · 五档线 68/56/42/31/17 · 弱势闸门 55），颜色 买入档红/观察黄/清仓绿；S5 板块高度按代码自动取 7.5 数据，取不到走 na 剔除；<b>只读展示：不发信号、不进钉钉、不参与防守判定</b>；' +
       '<b>§294 口径：</b>动量T/P 列 = 10日动量 ROC(10)（T 档 <-10/-10~-3/-3~3/3~10/10~18/>18 = 超跌/回调/震荡/启动/加速/过热）＋ 20日动量分位（当前 20 日动量在近 60 日自身序列中的百分位，P 档 <20/20~40/40~60/60~80/≥80 = 低位/中低/中位/中高/高位；需 ≥80 根日K，不足留白），§295 结论直接上屏（热力图短标 黄金/参与/观察/观望/规避/否决，按严重度着色；T5×P3 与 T2×P4 两格文档热力图与完整清单原文有出入，屏显从热力图、悬停见双标），悬停看 30 格组合判定全文（用户 2026-11-08 矩阵）；' +
-      '<b>§358 口径：</b>乖离率 BIAS5 =（现价 − 5 日均价）/ 5 日均价 ×100%（四指标 v3 S6 维同源，与 7.12 乖离率列同一把尺，缺数留「—」）；<b>§404 口径：</b>J值 = KDJ(9,3,3) 末根 J = 3K−2D（tdJLastOf 单一判定器，主表 / 成分股清单 / 候选池A/B 四表同尺零新增请求），&lt;10 超卖区绿 / &gt;90 超买区红（与策略B 闸②b 同一阈值线 TD_STRAT_B_RULE.jMax），日K不足 ' + KDJ_RULE.minBars + ' 根留「—」不当 0，只读展示不参与防守判定；' +
+      '<b>§358 口径：</b>乖离率 BIAS5 =（现价 − 5 日均价）/ 5 日均价 ×100%（四指标 v3 S6 维同源，与 7.12 乖离率列同一把尺，缺数留「—」）；<b>§404 口径：</b>J值 = KDJ(9,3,3) 末根 J = 3K−2D（tdJLastOf 单一判定器，主表 / 成分股清单 / 候选池A/B 四表同尺零新增请求），&lt;10 超卖区绿 / &gt;90 超买区红（与策略B 闸②b 同一阈值线 TD_STRAT_B_RULE.jMax）／<b style="color:#fb923c">橙色 = 昨 J &lt;10 且今日 J 拐头向上</b>（策略B 闸① 同一判据），日K不足 ' + KDJ_RULE.minBars + ' 根留「—」不当 0，只读展示不参与防守判定；' +
       '生命周期阶段 = 平台温斯坦 12 子阶段引擎（30 周线 / 50 天线 + 结构 + 量能 + 板块共振 + 大盘周期，全站同一把尺；缺长周期日K 由统一泵后台补扫回填，未判出留「—」）；' +
       '<b>§361 口径：</b>SuperTrend = ATR(14)×3 trailing 止损线（移植自生命周期工作台 §318/§322 同款公式，复用同一份日K、零新增请求）：多头红=线在价下作支撑、空头绿=线在价上作阻力，显示「ST 多头/空头 xx.xx」；缺数留「—」不当 0；只读展示，不计分、不发信号、不进钉钉。' +
       '周线 = 日K聚合自然周（升 = 收≥周MA10 且周MA5≥周MA10，样本 ≥10 周）；平台突破 = 近 20 日振幅≤12% + 放量 1.8× 上破平台顶（仅今日判）；' +
@@ -56864,7 +56954,7 @@ var POOL_RULE = { uniMax: 6500, upMin: 8, winN: 20, batch: 6, gapMs: 30 };   /* 
       /* §274 MA5 斜率：纯函数 tdMa5Slope（口径见其注释），算完直接挂池对象供渲染/排序 */
       pool.forEach(function(it){ it.ma5sl = tdMa5Slope(it.bars); });
       /* §290 四指标打分：纯函数 tdS4kOf（口径见其注释），挂池对象供渲染/排序 */
-      pool.forEach(function(it){ it.s4k = tdS4kOf(it.bars, it.code); it.jLast = tdJLastOf(it.bars); });   /* ★ §404 J值列预计算（排序/渲染共用，不逐格重算） */
+      pool.forEach(function(it){ it.s4k = tdS4kOf(it.bars, it.code); var jpP = tdJPairOf(it.bars); it.jLast = jpP.j; it.jPrev = jpP.prev; });   /* ★ §404 J值列预计算（排序/渲染共用，不逐格重算）；★ 2026-12-07 同批取 jPrev */
       /* §361 SuperTrend（ATR14×3 trailing）：移植自生命周期台 §318/§322，复用同一份日K，零新增请求 */
       pool.forEach(function(it){ it.stST = tdSuperTrendOf(it.bars); });
       /* §294 动量双因子：纯函数 tdMomOf（10日动量 T 档 + 20日动量分位 P 档），挂池对象供渲染/排序 */

@@ -815,7 +815,7 @@ table.mini-tbl tr.dbg-alert-ok td,table.mini-tbl tr.dbg-alert-na td{background:t
   #wtop .wt-kpi .l { font-size:11.5px; color:var(--muted); }
   #wtop .wt-kpi .v { font-size:19px; font-weight:800; font-family:ui-monospace,Consolas,monospace; margin-top:2px; }
   #wtop .wt-kpi .d { font-size:11px; color:var(--muted); margin-top:3px; line-height:1.5; }
-  /* ★ 2026-10-23 外盘/商品指数卡（IDX_EXT 5 只，紧跟中证1000）：虚线边框 + 「外」徽标 =
+  /* ★ 2026-10-23 外盘/商品指数卡（IDX_EXT 10 只，紧跟中证1000）：虚线边框 + 「外」徽标 =
      口径差异视觉高亮 —— 价格/涨跌幅与 A 股指数同尺，但无「竞价 / 成交」两列
      （外盘没有 A股集合竞价与成交额口径，用户也明确不需要成交额）。 */
   #wtop .wt-kpi-ext { border-style:dashed; border-color:#3f5375; }
@@ -1945,6 +1945,7 @@ tr.tm-on td{background:rgba(96,165,250,.10)}
   <span id="tdStatus" style="color:#64748b;font-size:11.5px"></span>
 </div>
 <!-- ★ §356（2026-11-22）板块筛选条：仿 7.12「自动板块 / 手动输入板块名」，只筛本表显示行，不建第二份池、零新增请求 -->
+<div id="tdMktBanner"></div>
 <div id="tdSecBar" class="td-sec-bar"></div>
 <!-- ★ §357（2026-11-22）/ §359（2026-11-22）板块成分股折叠清单：输入板块名 → 点开才拉数；按防守面板同款完整列只读展示（点开补拉日K分批算），不进防守判定、不发信号 -->
 <div id="tdSecMembers"></div>
@@ -2796,16 +2797,16 @@ var IDX_DEF = [
   ['sh000001','上证指数'], ['sz399001','深证成指'], ['sz399006','创业板指'], ['sh000688','科创50'],
   ['sh000300','沪深300'], ['sh000016','上证50'], ['sh000905','中证500'], ['sh000852','中证1000']
 ];
-/* ★ 2026-10-23（用户要求）：盯盘工作区「一、大盘与量能」指数网格在 中证1000 之后追加 5 只
-   外盘 / 商品实时行情（顺序照用户原话：富时A50 → 韩国综合指数 → 日经225 → 香港恒生指数 → 实时金价）。
+/* ★ 2026-10-23（用户要求）：盯盘工作区「一、大盘与量能」指数网格在 中证1000 之后追加 10 只
+   外盘 / 商品 / 美股实时行情（A50 → 韩国 → 日经 → 恒生 → 道指 → 纳指 → 纳指100 → 标普500 → 半导体ETF(SMH) → 金价）。
    ⚠️ 与 IDX_DEF **分开维护、不并表**，两条原因：
      ① IDX_DEF 的消费者全部是 A 股口径：D.idxList → M4 指数模块（领涨/领跌/柱状图）、
         rcComboCalc 的指数均值、jj 竞价方向（s.idxMain）、STYLE 相对强弱 —— 外盘混进去
         会把「赚指数不赚个股」这类结论直接算歪。故 refreshAll / idxFallbackEM / D.idxList /
         jjQsIdx 一律**不认** IDX_EXT，只在 WT 盯盘快照链（wtFetch→wtCompute→wtRender）生效；
-     ② 取数通道不同：hkHSI 是腾讯原生代码（qt.gtimg.cn 直读，与 A 股指数同一张字段表），
-        其余 4 只腾讯**无此代码**（hf_N225 / hf_KOSPI / hf_XIN9 / hf_AU9999 实测全部
-        v_pv_none_match），走东财 push2his 日K 兜底（见 wtIdxExtEM）。
+     ② 取数通道不同：hkHSI 与 usDJI/usIXIC/usNDX/usINX/usSMH 是腾讯原生代码（qt.gtimg.cn 直读，
+        与 A 股指数同一张字段表）；其余 xf*（A50/韩国/日经/金价）腾讯**无此代码**（hf_N225 / hf_KOSPI /
+        hf_XIN9 / hf_AU9999 实测全部 v_pv_none_match），走东财兜底：ulist 实时快照优先、push2his 日K 回落（见 wtIdxExtEM）。
    代码前缀 'xf' = 外盘/商品，刻意避开 txCode / emSecid / klineCodeOf 的首位字符判定
    （6→sh / 0·3→sz / ^(sh|sz|bj)\d{6}$）—— 全站没有任何一处会把 'xf*' 误判成 A 股代码，
    D.idxList[0] 恒为上证，M4 / 竞价卡 / STYLE 零影响。 */
@@ -2814,11 +2815,16 @@ var IDX_EXT = [
   ['xfKS11','韩国综合指数'],      /* 东财 secid 100.KS11（100.KOSPI 实测无数据，勿改回） */
   ['xfN225','日经225'],           /* 东财 secid 100.N225 —— 指数口径，「期货主连」降级披露见 IDX_EXT_TIP */
   ['hkHSI','香港恒生指数'],       /* 腾讯原生代码；东财 100.HSI 仅在腾讯被拦时才有意义 */
+  ['usDJI','道琼斯工业指数'],     /* 腾讯 usDJI 主通道；东财 100.DJIA 兜底 */
+  ['usIXIC','纳斯达克综合指数'],  /* 腾讯 usIXIC 主通道；东财 100.IXIC 实测为空，无兜底 */
+  ['usNDX','纳指100'],           /* 腾讯 usNDX 主通道；东财 100.NDX 口径不符，不兜底 */
+  ['usINX','标普500'],           /* 腾讯 usINX 主通道；东财 100.SPX 兜底 */
+  ['usSMH','半导体ETF(SMH)'],    /* 腾讯 usSMH 主通道；东财 105.SMH 兜底。半导体锚代理（费半 SOX 现货指数无免费源） */
   ['xfAU9999','实时金价(AU9999)'] /* 东财 secid 118.AU9999 —— 上海黄金交易所 Au99.99 现货，单位 元/克 */
 ];
 /* IDX_EXT 代码 → 东财 secid。外盘在东财用「市场号.代码」（100=国际指数/期指、118=上海金），
    与 A 股的 1./0. 不同市场号 —— emSecidIdx 只认 sh/sz 前缀，对它们返回 null，必须查这张表。 */
-var IDX_EXT_SECID = { 'xfA50': '100.XIN9', 'xfKS11': '100.KS11', 'xfN225': '100.N225', 'hkHSI': '100.HSI', 'xfAU9999': '118.AU9999' };
+var IDX_EXT_SECID = { 'xfA50': '100.XIN9', 'xfKS11': '100.KS11', 'xfN225': '100.N225', 'hkHSI': '100.HSI', 'xfAU9999': '118.AU9999', 'usDJI': '100.DJIA', 'usINX': '100.SPX', 'usSMH': '105.SMH' };
 /* 口径披露（卡片 title 悬浮 + 工作日志留痕）。外盘没有 A股的「集合竞价高开」与「成交额」口径，
    用户也明确不需要成交额 → 这两列在外盘卡上不展示，口径差异用虚线边框 + 「外」徽标视觉高亮。 */
 var IDX_EXT_TIP = {
@@ -2826,6 +2832,11 @@ var IDX_EXT_TIP = {
   'xfKS11': '韩国综合指数 KOSPI（东财 100.KS11）：实时价与涨跌幅；成交额、A股集合竞价口径不适用，故不展示',
   'xfN225': '⚠ 日经225（东财 100.N225，指数口径）：用户原口径「日经225指数主连」无免费实时源（2026-10-23 实测 8 个候选 secid 全空），按工作台纪律降级展示为日经225指数并如实披露，不做外推',
   'hkHSI': '香港恒生指数（腾讯 hkHSI 主通道，东财 100.HSI 兜底）：实时价与涨跌幅；成交额、A股集合竞价口径不适用，故不展示',
+  'usDJI': '道琼斯工业指数（腾讯 usDJI 主通道，东财 100.DJIA 兜底）：美股盘后/实时价与涨跌幅；成交额、A股集合竞价口径不适用，故不展示',
+  'usIXIC': '纳斯达克综合指数（腾讯 usIXIC 主通道）：美股盘后/实时价与涨跌幅；成交额、A股集合竞价口径不适用，故不展示',
+  'usNDX': '纳指100（腾讯 usNDX 主通道；东财 100.NDX 实测为纳斯达克综合口径、与纳指100不符，故不接东财兜底）：美股盘后/实时价与涨跌幅；成交额、A股集合竞价口径不适用，故不展示',
+  'usINX': '标普500（腾讯 usINX 主通道，东财 100.SPX 兜底）：美股盘后/实时价与涨跌幅；成交额、A股集合竞价口径不适用，故不展示',
+  'usSMH': '半导体指数 ETF VanEck Semiconductor（腾讯 usSMH 主通道，东财 105.SMH 兜底，美元计价）：作为半导体锚代理；费半 SOX 现货指数无免费实时源，故以 SMH 净值口径展示；成交额、A股集合竞价口径不适用，故不展示',
   'xfAU9999': '实时金价 Au99.99（东财 118.AU9999，上海黄金交易所现货口径，单位：元/克）：实时价与涨跌幅；成交额、A股集合竞价口径不适用，故不展示'
 };
 /* 需要额外标单位的标的：金价是 元/克，与指数点不同量纲，不标会被读成「860 点」 */
@@ -2833,7 +2844,8 @@ var IDX_EXT_UNIT = { 'xfAU9999': ' 元/克' };
 /* 外盘卡第二行的口径短注（交易所/合约口径，进 title 的长披露在 IDX_EXT_TIP） */
 var IDX_EXT_NOTE = {
   'xfA50': 'SGX A50 期货口径', 'xfKS11': '韩国交易所', 'xfN225': '东证 · 指数口径',
-  'hkHSI': '港交所', 'xfAU9999': '上金所现货'
+  'hkHSI': '港交所', 'usDJI': '纽交所', 'usIXIC': '纳斯达克', 'usNDX': '纳斯达克', 'usINX': '纽交所',
+  'usSMH': '美股半导体ETF · 美元', 'xfAU9999': '上金所现货'
 };
 var idxChart = null, emoChart = null;
 
@@ -34859,38 +34871,61 @@ function wtZtThr(code, name) {
 }
 
 /* ---------- 取数 ---------- */
-/* ★ 2026-10-23 新增：外盘/商品指数（IDX_EXT）的东财兜底通道。
-   为什么单独开一条：腾讯对外盘只有 hkHSI 一个代码，其余 4 只（A50/韩国/日经/AU9999）
-   实测全部 v_pv_none_match；而本卡的指数数据只走 loadTxQuotes（腾讯），
-   **没有** refreshAll 那条 idxFallbackEM（push2delay ulist）兜底链 → 不补这 4 只就恒显示「未取到」。
-   通道选型（2026-10-23 本机实测，三选一）：
-     · 腾讯 hf_*：4 只全部 v_pv_none_match，无数据；
-     · push2delay ulist.np/get：当时段「连上即断」不可达，且要成交额字段 f6（用户明确不需要成交额）；
-     · push2his stock/kline/get（klt=101 日K，lmt=2）：**可达**，且与 klineBarsL 同源、同一套 jsonp 写法。
-       日K当日根在盘中就是实时价 → 最后一根收盘 = 当前价、前一根收盘 = 昨收，自算涨跌幅，
-       字段只要 f51,f52,f53（日期/开盘/收盘）。100.HSI 在该通道实测为空 → 恒生仍靠腾讯主通道。
-   口径披露：价格 = 日K当日收盘（盘中实时更新），涨跌幅 = 当日收盘 ÷ 前一日收盘 − 1；
+/* ★ 2026-10-23 新增：外盘/商品/美股（IDX_EXT）的东财兜底通道。
+   为什么单独开一条：本卡指数数据主走 loadTxQuotes（腾讯），**没有** refreshAll 那条
+   idxFallbackEM 兜底链；腾讯拿不到的 xf*（A50/韩国/日经/AU9999）必须在此补齐，否则恒显示「未取到」。
+   通道选型（2026-12-09 复核）：
+     · 腾讯 hf_* / usSOX：全部 v_pv_none_match 或无代码，无数据；
+     · push2delay ulist.np/get（fltt=2/invt=2，f2/f3 直接是人类刻度）：**实时快照，优先取**；
+       2026-12-09 本机实测 100.XIN9 / 100.KS11 / 100.N225 / 100.HSI / 118.AU9999 / 100.DJIA /
+       100.SPX / 105.SMH 可出数；100.IXIC / 100.SOX 为空；100.NDX 实为纳斯达克综合口径、与纳指100不符，不接；
+     · push2his stock/kline/get（klt=101 日K，lmt=2）：ulist 仍缺时回落，末根收盘 = 当前价、前一根收盘 = 昨收，
+       自算涨跌幅；字段只要 f51,f52,f53（日期/开盘/收盘）。
+   ★ 2026-12-09 修复：旧版只走 push2his 日K，盘中末根收盘更新滞后 → A50 读数偏旧；现改为 ulist 实时优先、日K兜底。
+   口径披露：ulist 价格为实时快照；回落日K时价格 = 日K当日收盘（盘中实时更新），涨跌幅 = 当日收盘 ÷ 前一日收盘 − 1；
    若源站还没翻日（如 SGX A50 早盘未开），展示的就是源站最新可得值，不外推。 */
 function wtIdxExtEM(idxTx) {
   var miss = (typeof IDX_EXT !== 'undefined' ? IDX_EXT : []).filter(function (x) { return !idxTx[x[0]]; });
-  if (!miss.length) return Promise.resolve();
-  return Promise.all(miss.map(function (x) {
-    var secid = IDX_EXT_SECID[x[0]];
-    if (!secid) return Promise.resolve();
-    return jsonp('https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=' + secid +
-      '&klt=101&fqt=1&lmt=2&end=20500101&fields1=f1,f2,f3&fields2=f51,f52,f53', 'cb', 9000).then(function (r) {
-      var kl = r && r.data && r.data.klines;
-      if (!kl || !kl.length) return;
-      var last = String(kl[kl.length - 1]).split(','), prev = kl.length > 1 ? String(kl[kl.length - 2]).split(',') : null;
-      var price = parseFloat(last[2]), prevClose = prev ? parseFloat(prev[2]) : null;
-      if (!(price > 0)) return;
-      var a = [];   /* 下标与腾讯字段表对齐：1=名称 3=最新价 32=涨跌幅（外盘不取成交额/竞价，用户不需要） */
-      a[1] = (r.data && r.data.name) || x[1];
-      a[3] = price;
-      a[32] = (prevClose && prevClose > 0) ? (price / prevClose - 1) * 100 : null;
-      idxTx[x[0]] = a;
-    }).catch(function () { });
-  })).then(function () { return idxTx; });
+  if (!miss.length) return Promise.resolve(idxTx);
+  /* 第一跳：东财 push2delay ulist 实时行情（fltt=2/invt=2，f2/f3 直接是人类刻度）。
+     旧版只走 push2his 日K，盘中末根收盘滞后 → A50 读数偏旧；ulist 为实时快照，优先取。 */
+  var secIds = miss.filter(function (x) { return IDX_EXT_SECID[x[0]]; });
+  var todo = secIds.length
+    ? jsonp('https://push2delay.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&secids=' +
+        secIds.map(function (x) { return IDX_EXT_SECID[x[0]]; }).join(',') +
+        '&fields=f2,f3,f12,f14', 'cb', 9000).then(function (r) {
+        var d = r && r.data && r.data.diff, rev = {};
+        secIds.forEach(function (x) { rev[IDX_EXT_SECID[x[0]].split('.')[1]] = x; });
+        if (!d) return;
+        Object.keys(d).forEach(function (k) {
+          var x = d[k]; if (!x || !x.f12) return;
+          var t = rev[x.f12]; if (!t) return;
+          var a = [];
+          a[1] = x.f14 || t[1]; a[3] = x.f2; a[32] = x.f3;
+          if (x.f2 != null && x.f2 > 0) idxTx[t[0]] = a;
+        });
+      }).catch(function () { })
+    : Promise.resolve();
+  /* 第二跳：ulist 仍缺的标的，回退 push2his 日K（旧口径），自算涨跌幅。 */
+  return todo.then(function () {
+    var still = miss.filter(function (x) { return !idxTx[x[0]] && IDX_EXT_SECID[x[0]]; });
+    return Promise.all(still.map(function (x) {
+      var secid = IDX_EXT_SECID[x[0]];
+      return jsonp('https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=' + secid +
+        '&klt=101&fqt=1&lmt=2&end=20500101&fields1=f1,f2,f3&fields2=f51,f52,f53', 'cb', 9000).then(function (r) {
+        var kl = r && r.data && r.data.klines;
+        if (!kl || !kl.length) return;
+        var last = String(kl[kl.length - 1]).split(','), prev = kl.length > 1 ? String(kl[kl.length - 2]).split(',') : null;
+        var price = parseFloat(last[2]), prevClose = prev ? parseFloat(prev[2]) : null;
+        if (!(price > 0)) return;
+        var a = [];   /* 下标与腾讯字段表对齐：1=名称 3=最新价 32=涨跌幅（外盘不取成交额/竞价，用户不需要） */
+        a[1] = (r.data && r.data.name) || x[1];
+        a[3] = price;
+        a[32] = (prevClose && prevClose > 0) ? (price / prevClose - 1) * 100 : null;
+        idxTx[x[0]] = a;
+      }).catch(function () { });
+    })).then(function () { return idxTx; });
+  });
 }
 function wtFetch(base, pbase) {
   var idxSyms = (typeof IDX_DEF !== 'undefined' ? IDX_DEF : [['sh000001', '上证指数']])
@@ -34942,7 +34977,7 @@ function wtCompute(snap) {
      一只票今天开 +6% 收 −3%，会被算成 +6%，红盘率 / 平均涨幅 / 晋级率全体失真。
      收盘口径要的正是当日收盘涨跌幅（q.chgPct），与盘中 live 口径一致。 */
   var isPre = (snap.mode === 'pre');
-  /* ★ 2026-10-23：网格 = IDX_DEF（8 只 A 股）+ IDX_EXT（5 只外盘/商品，用户要求紧跟中证1000之后）。
+  /* ★ 2026-10-23：网格 = IDX_DEF（8 只 A 股）+ IDX_EXT（10 只外盘/商品 + 美股指数/半导体ETF，用户要求紧跟中证1000之后）。
      ext 标记供 wtRender 走外盘卡版式（无「竞价/成交」行 + 虚线边框 + 「外」徽标）；
      同时把 auctionChg / amountWan 置空 —— 外盘没有 A股集合竞价与成交额口径、用户亦不需要成交额，
      双保险防下游哪一天顺手把这两列画出来。 */
@@ -35281,6 +35316,26 @@ async function wtdLoadHoldMa(force) {
     WTD.holdLoading = false;
     try { wtPaintMods(true); } catch (e) { }     /* 取完分时重画三块（决策卡在其中） */
   }
+}
+
+/* 反向联动：防守面板顶部横幅读 ⑥ emotion() / ⑦ D.ml（与 wtop 同源，不另算一套） */
+function tdMktBannerHtml(){
+  var parts = [];
+  try{
+    var e = (typeof emotion === 'function') ? emotion() : null;
+    if(e){ parts.push('情绪周期 <b style="color:#fbbf24">' + esc(e.cyc || '—') + '</b> · ' + (e.score == null ? '—' : e.score.toFixed(0) + ' 分')); }
+  }catch(eE){}
+  try{
+    var ml = (typeof D !== 'undefined' && D && D.ml) ? D.ml : null;
+    if(ml){
+      var names = (ml.main || []).slice(0, 3).map(function(x){ return x && x.name; }).filter(Boolean);
+      if(ml.chaos) parts.push('主线 <b>混沌无主线</b>');
+      else if(names.length) parts.push('主线 ' + names.map(esc).join(' · '));
+      else if(ml.env) parts.push('环境 ' + esc(ml.env));
+    }
+  }catch(eM){}
+  if(!parts.length) return '';
+  return '<div style="padding:6px 14px;font-size:11.5px;color:#9fb4ff;border-bottom:1px solid rgba(148,163,184,.12)">📡 大盘联动（读 ⑥ emotion() / ⑦ D.ml）：' + parts.join('　｜　') + '</div>';
 }
 /* ---------- 七、⑥ 大盘情绪周期 ---------- */
 function wtSixHtml() {
@@ -45765,7 +45820,7 @@ function wtRender() {
         '><div class="l">' + esc(x.name) + (x.ext ? '<span class="ext-tag">外</span>' : '') + '</div><div class="v">—</div><div class="d">未取到</div></div>';
       return;
     }
-    /* ★ 2026-10-23：外盘/商品卡版式（IDX_EXT 5 只，紧跟中证1000）—— 虚线边框 + 「外」徽标标记口径差异；
+    /* ★ 2026-10-23：外盘/商品卡版式（IDX_EXT 10 只，紧跟中证1000）—— 虚线边框 + 「外」徽标标记口径差异；
        不画「竞价 / 成交」行：外盘没有 A股集合竞价高开与成交额口径，用户也明确不需要成交额；
        金价额外在价格后标「元/克」（IDX_EXT_UNIT），避免把 860 元/克读成 860 点。 */
     if (x.ext) {
@@ -56689,6 +56744,9 @@ var POOL_RULE = { uniMax: 6500, upMin: 8, winN: 20, batch: 6, gapMs: 30 };   /* 
   /* ── 渲染 ── */
   function tdRender(pool, quotes, judged){
     var host = td$$('tdBody'); if(!host) return;
+    /* ★ 方案C 反向联动：大盘情绪周期 + 主线横幅，独立于持仓池，空池也上屏 */
+    var bn0 = td$$('tdMktBanner');
+    if(bn0){ try { bn0.innerHTML = tdMktBannerHtml(); } catch(eB0){ } }
     /* ★ §356 板块筛选（用户定稿：默认全选今日有涨停股的板块 / 可输入板块名覆盖；只筛显示行，不动池） */
     tdSecPaint();
     var tdSecRawPool = pool.slice();   /* §356 快照存筛选前原始池：恢复自动 / 改名单时才能还原被筛掉的行 */

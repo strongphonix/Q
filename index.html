@@ -44798,11 +44798,14 @@ function wt15Jsonp(url, cbName) {
   return new Promise(function (resolve) {
     var s = document.createElement('script');
     var done = false;
-    var to = setTimeout(function () { finish(null); }, 9000);
+    var to = setTimeout(function () { finish(null); }, 15000);   /* ★§433（__p433-P2）弱网放宽 9s→15s */
     function finish(v) {
       if (done) return; done = true;
       clearTimeout(to);
-      try { delete window[cbName]; } catch (e) { window[cbName] = undefined; }
+      /* ★§433（__p433-P2）弱网/弱机下超时先到、JSONP script 迟到 → 旧版直接 delete 回调，
+         迟到的 script 执行时抛 ReferenceError「__wt15_* is not defined」（pageerror 噪音）。
+         先落 no-op 兜底（迟到调用静默吞掉），30s 后再清理。 */
+      try { window[cbName] = function () { }; setTimeout(function () { try { delete window[cbName]; } catch (e) { window[cbName] = undefined; } }, 30000); } catch (e) { }
       try { s.parentNode && s.parentNode.removeChild(s); } catch (e) { }
       resolve(v);
     }
@@ -54696,6 +54699,18 @@ function liteResizeCharts(){
   window.addEventListener('scroll', liteScroll, { passive: true });
   liteScroll();
 })();
+
+/* ★§433（__p433-P1）移动端首屏快出：no-cv 弱内核（老 iOS Safari / 安卓老 WebView，无
+   content-visibility）上主刷新链跑到 renderM733 要 1 分钟+，jjtop 只挂着「正在取数」spinner
+   —— 用户观感就是「集合竞价工作区打不开」。
+   m733Core 的空态 / 历史快照回放分支是纯本地逻辑（localStorage + 时钟），不依赖任何网络
+   取数 → 脚本就绪后立即先画一次；主刷新链随后照常覆盖为实时数据（m733Core 幂等）。
+   仅 LITE_ON 启用 —— 桌面新内核路径完全不变。 */
+try{
+  if(LITE_ON && $('m7_33') && typeof m733Core === 'function'){
+    setTimeout(function(){ try{ m733Core(); }catch(e33a){} }, 0);
+  }
+}catch(e33p1){ }
 
 function jumpTo(id){
   try{

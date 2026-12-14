@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>A股涨停跌停实时监控工作台</title>
-<script src="ifind_ind_map.js"></script><!-- ★§429 iFinD 同花顺行业映射（会话桥生产；文件缺失=空映射，全站回落东财口径） -->
+<script src="ifind_ind_map.js"></script><!-- ★§429/§434 iFinD 同花顺行业+概念映射（会话桥生产；文件缺失=空映射，全站回落东财口径；§434 概念优先） -->
 <script>
 /* ★ §405 统一调度器（2026-12-03）
    背景：页内原有 15 个各自为政的 setInterval（300/400/1000/1500/2000/5000/12000/15000/20000/30000/60000/120000/180000ms 多套节拍），
@@ -1956,7 +1956,7 @@ tr.tm-on td{background:rgba(96,165,250,.10)}
 <b>与各卡结论同源</b>，主刷新后自动更新；<b>仓位取更严者</b>（⑥ 周期上限 × 本卡策略三档）。数据缺失一律如实标注（缺失维度 / 混沌无主线 / 周期未判定），不把"没取到"写成"0 家"。<br>
 <b>数据源：</b>指数 / 个股 → 腾讯快照；涨停池 / 跌停池 / 炸板池 → 东财 push2ex（跌停池必须用 <code>lbt:asc</code> 排序，用 fbt 会返回空 pool）。<br>
 <b>🔒 盘后固定：</b>交易日 09:15-09:30 逐次采样并落盘「盘前定格」，09:30-15:00 实时刷新，<b>其余时间只读定格</b>——本机没在竞价时段开过页面就如实显示"无定格样本"，<b>绝不用盘中数据冒充盘前</b>。<br>
-<span style="color:#94a3b8">板块名取涨停池原生 <code>hybk</code>（东财 4 字缩写，如「计算机设备」显示为「计算机设」）；中军要板块成分股，东财 clist 通道不可达时降级为「同行业涨停池成员」并标注口径。</span>
+<span style="color:#94a3b8">★§437 板块名与全站同尺（同花顺主概念优先，未映射股回落东货行业）；中军成分取数兜底链：行业板块榜 → THM 概念板块榜精确匹配 → 组成员多数行业成分代理（note 标注口径）；东财 clist 通道不可达时降级为「同行业涨停池成员」并标注口径。</span>
 </div>
 </details>
 </section>
@@ -2074,7 +2074,7 @@ tr.tm-on td{background:rgba(96,165,250,.10)}
 <div class="grid3" id="m5feat"></div>
 <div class="tabs" id="m533tabs">
 <button class="tabbtn on" data-k="ladder" onclick="return switchSub('m533','ladder')">连板梯队（最高板 → 首板）</button>
-<button class="tabbtn" data-k="grp" onclick="return switchSub('m533','grp')">按板块分组（东财行业 · 单标签）</button>
+<button class="tabbtn" data-k="grp" onclick="return switchSub('m533','grp')">按板块分组（同花顺主概念 · 单标签）</button>
 <button class="tabbtn" data-k="grp2" onclick="return switchSub('m533','grp2')">按题材分组（东财概念 · 多标签）</button>
 <button class="tabbtn" data-k="node" onclick="return switchSub('m533','node')">节点策略监控 · 高低切</button>
 </div>
@@ -3252,7 +3252,69 @@ function thsIndLabel(code){
 }
 /* §429 统一显示/计数键入口：iFinD 同花顺优先，未映射回落 ind2C（东财二级归一）。
    分组键（secIndOf）与显示列全站同一把尺；名称匹配逻辑（hybkEq/themeEq/themeKey）保留东财口径不动。 */
+/* __p434 ★§434（2026-12-13 用户要求「所有工作区行业分类都按同花顺概念行业分类」）：主概念为最高优先源。
+   gn = 所属同花顺概念指数全量数组（iFind 原序，ifind_ind_map.js §434 批量查 120 只池内股）。
+   主概念 = 黑名单（万金油概念）剔除后按 iFind 原序取第一个；全被剔除或未映射 → 回落 §429 同花顺行业 → 东财二级归一。
+   概念是热钱题材视角，本身就是主题粒度 → 概念键不过 themeOf 主题层（避免二次归并稀释概念精度）。
+   黑名单在此处维护（调黑名单无需重生成映射文件）；映射文件按日随「更新同花顺行业映射」重生成。 */
+var GN_BLACKLIST = {
+  '融资融券':1,'转融券标的':1,'沪股通':1,'深股通':1,
+  '国企改革':1,'西部大开发':1,'共同富裕示范区':1,'长三角一体化':1,'京津冀一体化':1,
+  '粤港澳大湾区':1,'一带一路':1,'数字经济':1,'专精特新':1,'新型工业化':1,'新型城镇化':1,
+  '人民币贬值受益':1,'人民币升值受益':1,'高股息精选':1,'独角兽概念':1,
+  '参股银行':1,'参股券商':1,'参股保险':1,'参股期货':1,
+  '同花顺漂亮100':1,'茅指数':1,'宁组合':1,'物联网':1,
+  '摘帽':1,'ST板块':1,'举牌':1,'高送转':1,'低价股':1,'破净股':1,'百元股':1,'微盘股':1
+};
+var GN_SUB_BLACK = ['样本股','成份股','国企改革','预增','预减','扭亏','次新股','股权转让','股权激励','并购重组','借壳'];
+function gnBlack(v){
+  var s = String(v == null ? '' : v).trim();
+  if (!s) return true;
+  if (GN_BLACKLIST[s]) return true;
+  for (var i = 0; i < GN_SUB_BLACK.length; i++) { if (s.indexOf(GN_SUB_BLACK[i]) >= 0) return true; }
+  return false;
+}
+function thsGnOf(code){
+  try{
+    var k = String(code == null ? '' : code).replace(/^(sh|sz|bj)/i, '');
+    if (!k) return null;
+    var m = (typeof IFIND_IND_MAP === 'object' && IFIND_IND_MAP) ? IFIND_IND_MAP : null;
+    if (!m) return null;
+    var e = m[k] || m[String(code)] || null;
+    if (!e || !e.gn || !e.gn.length) return null;
+    return e.gn;
+  }catch(eG){ return null; }
+}
+/* 主概念：黑名单剔除后按 iFind 原序取首个；全被剔除返回 null（调用方回落行业链） */
+function thsGnLabel(code){
+  var g = thsGnOf(code);
+  if (!g) return null;
+  for (var i = 0; i < g.length; i++) { if (!gnBlack(g[i])) return g[i]; }
+  return null;
+}
+/* ★§434 统一匹配助手：池行换概念键后，「拿组名与池行 hybk 字符串匹配」的老链会静默落空
+   （组名=白酒概念 ↔ hybk=酿酒行业 永不相等）。先按 secIndOf(x.c, x.hybk) 算键精确比（同尺），
+   未命中保留 hybkEq/themeEq 家族匹配兜底 —— 未映射股池行仍是东财尺，行为与换尺前完全一致。 */
+function secKeyHit(x, name){
+  try{ if ((typeof secIndOf === 'function') && secIndOf(x && x.c, (x && x.hybk) || '') === name) return true; }catch(eH1){ }
+  try{ if ((typeof hybkEq === 'function') && hybkEq((x && x.hybk) || '', name)) return true; }catch(eH2){ }
+  try{ if ((typeof themeEq === 'function') && themeEq((x && x.hybk) || '', name)) return true; }catch(eH3){ }
+  return false;
+}
+/* ★§434 键生成助手（无 secIndOf 调用链的模块用）：概念键优先 → themeKey 主题层兜底。
+   替换原 themeKey(x.hybk) 直键（集合竞价 isNew / ③ 昨日池板块名等），与 D.ztGroup 概念尺同尺。
+   ⚠ hybk 为空/— 时跳过 secIndOf（其空参兜底会返回「其他」）——空行业必须保持「未归类」语义（dingemo H19）。 */
+function secKeyAnyOf(x){
+  var h = String((x && x.hybk) == null ? '' : x.hybk).trim();
+  try{ if (h && h !== '—' && typeof secIndOf === 'function') { var k = secIndOf(x && x.c, h); if (k) return k; } }catch(eA1){ }
+  try{ if (typeof themeKey === 'function') { var t = themeKey(h); if (t) return t; } }catch(eA2){ }
+  return '';
+}
+/* §434 统一显示/计数键入口（概念 > 行业 > 东财）：iFinD 主概念优先 → 同花顺行业 → 东财二级归一。
+   分组键（secIndOf）与显示列全站同一把尺；名称匹配逻辑（hybkEq/themeEq/themeKey）保留东财口径作兜底。 */
 function dispIndOf(code, hybk){
+  var g = thsGnLabel(code);                        /* ★§434：同花顺概念优先（热钱题材视角，不过 themeOf） */
+  if (g) return g;
   var t = thsIndLabel(code);
   if (t) return t;
   return (typeof ind2C === 'function') ? ind2C(hybk) : hybk;
@@ -3362,7 +3424,7 @@ function ind2NoteHtml() {
     '<br>说明：涨停池 / 跌停池 / 炸板池的板块名（hybk）与个股行业字段 f100 <b>本来就是东财二级行业</b>，' +
     '而板块行情榜原始返回会混入<b>三级细分行业</b>（实测 496 个里含「其他家电Ⅲ」仅 3 只成分股这类），' +
     '故此处按 f100 名录过滤，保证"涨停家数 / 板块涨幅 / 板块资金 / 板块宽度"四者<b>同一套板块粒度</b>。' +
-    '题材（概念板块）是另一套分类，不参与本次统一。</div>';
+    '★§434 概念分类已接管：个股行业列与分组键 = 同花顺主概念（ifind_ind_map.js gn 字段）优先，缺概念回落东财二级。</div>';
 }
 try{ ind2CacheGet(); }catch(e){}
 
@@ -4949,6 +5011,8 @@ function secIndMapC(){
   return SECIND_C.m;
 }
 function secIndOf(code, hybk){
+  var _g = thsGnLabel(code);                       /* ★§434：同花顺主概念优先（热钱题材视角，不过 themeOf 二次归并） */
+  if (_g) return _g;
   var _t = thsIndLabel(code);                      /* ★§429：iFinD 同花顺行业优先（未映射回落原链 F10/东财） */
   if (_t) return themeOf(_t);
   var fb = (typeof ind2Canon === 'function') ? ind2Canon(hybk || '其他') : (hybk || '其他');
@@ -7537,8 +7601,9 @@ function secRiskVeto(name, o){
   o = o || {};
   /* ★ 2026-10-09：name 已是主题组名 —— 匹配放宽到主题家族（themeEq），否则 hybk=电池 的
      炸板/跌停数不到组名=锂电池 的板块上（§63 换键后的遗留失配）。 */
-  var zb = (o.zb != null) ? o.zb : (D.zb || []).filter(function(x){ return hybkEq(x.hybk, name) || themeEq(x.hybk, name); }).length;
-  var dt = (o.dt != null) ? o.dt : (D.dt || []).filter(function(x){ return hybkEq(x.hybk, name) || themeEq(x.hybk, name); }).length;
+  /* ★§434：概念尺下组名=主概念，池行 hybk 字符串匹配必落空 → secKeyHit 先算键再比（家族匹配兜底） */
+  var zb = (o.zb != null) ? o.zb : (D.zb || []).filter(function(x){ return secKeyHit(x, name); }).length;
+  var dt = (o.dt != null) ? o.dt : (D.dt || []).filter(function(x){ return secKeyHit(x, name); }).length;
   var zt = (o.zt != null) ? o.zt : ztg(name).length;
   var rate = (o.zbRate != null) ? o.zbRate : ((zt + zb) > 0 ? zb / (zt + zb) : null);
   /* ★ 2026-11-13 §313：跌停否决改为「与涨停家数成比例」—— 1 家跌停不该拖垮 8 家涨停的板块。 */
@@ -10012,7 +10077,7 @@ function m3SecHlp(){
 function m3SecNameOf(x){
   /* ★ 2026-10-09：键过主题层（themeKey）—— 板块今日表现表与 D.ztGroup/集合竞价同一把主题尺
      （电池/锂电池/电池化学品 并成「锂电池」，出版/影视 并成「传媒」）。 */
-  try { var n = themeKey((x && x.hybk) || ''); return n || '未归类'; } catch (eI3) { return '未归类'; }
+  try { var n = secKeyAnyOf(x) || themeKey((x && x.hybk) || ''); return n || '未归类'; } catch (eI3) { return '未归类'; }   /* ★§434 概念优先 */
 }
 /* 聚合：prev=昨日涨停池 zt=今日涨停池 prevQ=昨池股今日行情 → 按板块聚合行数组（今日家数降序） */
 function m3SecPerfAgg(prev, zt, prevQ){
@@ -10995,7 +11060,7 @@ function lifeCtxOf(code, name, sec, px, opt){
     /* ★ 2026-10-09：ztg 已带主题层兜底（原始行业名也能命中主题组）；
        nZb 同步放宽到主题家族 —— 共振计数与组员口径一致（组名=锂电池 ↔ hybk=电池 的炸板）。 */
     var g = ztg(sec);
-    var nZb = (D.zb || []).filter(function(x){ return hybkEq(x.hybk, sec) || themeEq(x.hybk, sec); }).length;
+    var nZb = (D.zb || []).filter(function(x){ return secKeyHit(x, sec); }).length;   /* ★§434 键算后再比 */
     /* 「板块共振」= 该板块涨停 + 炸板家数（炸板同样属资金异动）；与全站「按板块分组」同一事实源 */
     ctx.reso = g.length + nZb;
     ctx.isTopInSec = (g.length > 0) && (maxLbcOf(g) === (opt.lbc || 0)) && ((opt.lbc || 0) >= 2);
@@ -13493,8 +13558,8 @@ function jdCtx() {
   var secList = Object.keys(zc).map(function (nm) {
     var sec = secByName(nm);
     /* ★ 2026-10-09：nm 为主题组名 —— 涨停/炸板计数放宽到主题家族（同 gradeSectors 链口径）。 */
-    var arr = (D.zt || []).filter(function (x) { return hybkEq(x.hybk, nm) || themeEq(x.hybk, nm); });
-    var zbN = (D.zb || []).filter(function (x) { return hybkEq(x.hybk, nm) || themeEq(x.hybk, nm); }).length;
+    var arr = (D.zt || []).filter(function (x) { return secKeyHit(x, nm); });   /* ★§434 键算后再比 */
+    var zbN = (D.zb || []).filter(function (x) { return secKeyHit(x, nm); }).length;
     var amtSec = null;
     try {
       var hit = (D.secAmt || []).filter(function (s) { return s && (s.f14 === nm || s.name === nm); })[0];
@@ -14316,7 +14381,7 @@ function yfDtCodes(){
 function yfDtN(name){
   var n = 0, a = D.dt || [];
   for(var i = 0; i < a.length; i++){
-    try{ if(a[i] && themeEq(ind2C((a[i].hybk) || ''), name)) n++; }catch(e){}
+    try{ if(a[i] && (secKeyHit(a[i], name) || themeEq(ind2C((a[i].hybk) || ''), name))) n++; }catch(e){}   /* ★§434 概念键优先 */
   }
   return n;
 }
@@ -15455,8 +15520,8 @@ function renderM5(){
   var h = ls.map(function(l){
     var rows = groups[l].sort(function(a, b){ return (a.fbt || 0) - (b.fbt || 0); }).map(function(x){
       var tj = x.zttj ? (x.zttj.days + '天' + x.zttj.ct + '板') : (l + '连板');
-      /* 2026-09-22 口径统一：行业列与生命周期上下文都还原成东财二级行业全称（hybk 4 字缩写 → 标准名） */
-      var _ind = (typeof ind2Canon === 'function') ? ind2Canon(x.hybk || '') : (x.hybk || '');
+      /* ★§437 口径统一：行业列与生命周期上下文 = 全站同一把尺（dispIndOf：同花顺主概念优先 → §429 行业 → 东财二级全称兜底） */
+      var _ind = (typeof dispIndOf === 'function') ? (dispIndOf(x.c, x.hybk || '') || '') : ((typeof ind2Canon === 'function') ? ind2Canon(x.hybk || '') : (x.hybk || ''));
       return '<tr>' + wlTd('m5', x.c, x.n) + '<td class="mono">' + esc(x.c) + '</td><td><b>' + esc(x.n) + '</b>' + rankBadgeAny(x.c) + '</td><td>' + pcts(x.zdp) + '</td><td>' + ztLimitTag(x) + '</td><td class="mono">' + fmtFbt(x.fbt) + '</td><td>' + pnum(x.fund == null ? null : x.fund / 1e8) + '</td><td class="flat">' + esc(_ind || '—') + '</td><td class="yel">' + thmCell(x.c) + '</td><td class="mono">' + tj + '</td><td>' + afStockTagHtml(x.c, x, m5ctx, true) + ' ' + m5FeatTagsHtml(x, m5ctx, m5lhb) + '</td>' +
         /* ★ 2026-09-30：KDJ状态列（四态评价引擎逐字同源；日K 异步到位后 kdjfFill 就地回填） */
         '<td data-kdjf="' + esc(x.c) + '">' + kdjfCellHtml(x.c) + '</td>' +
@@ -15486,13 +15551,13 @@ function renderM5(){
   var rkMap = m5RiskMap();
   var gh = gnames.map(function(name){
     var gs = D.ztGroup[name], ml = maxLbcOf(gs);
-    /* 2026-09-22 口径统一：组名与组内「行业」列都还原为东财二级行业全称（hybk 4 字缩写 → 标准名） */
+    /* ★§437 口径统一：组名（D.ztGroup 键=secIndOf 主概念优先）与组内「行业」列（dispIndOf）全站同一把尺；东货行业全称仅作未映射兜底 */
     var dname = (typeof ind2Canon === 'function') ? ind2Canon(name) : name;
     var g20 = gs.filter(ztIsLimit20).length;
     var g30 = gs.filter(function(x){ return ztLimitOf(x.c, x.n) === '30cm'; }).length;
     var cata = (newsSec[dname] || newsSec[name]) ? '事件催化' : '资金/涨幅驱动';
     var rows = gs.sort(function(a, b){ return (b.lbc || 1) - (a.lbc || 1) || (a.fbt || 0) - (b.fbt || 0); }).map(function(x){
-      return '<div class="g-row" data-wbbcode="' + esc(x.c) + '">' + wlCb('m5', x.c, x.n) + '<span>' + ((x.lbc || 1) >= 2 ? '<span class="tag tag-r">' + (x.lbc || 1) + '板</span>' : '<span class="tag tag-b">首板</span>') + '</span><span class="mono">' + esc(x.c) + '</span><span><b data-wbbjump="' + esc(x.c) + '" style="cursor:pointer" title="点击打开生命周期工作台诊断该股">' + esc(x.n) + '</b>' + rankBadgeAny(x.c) + ztLimitTag(x) + afStockTagHtml(x.c, x, m5ctx, true) + wbbPickTagHtml(x.c) + m5FeatTagsHtml(x, m5ctx, m5lhb) + '</span><span class="flat">' + fmtFbt(x.fbt) + '</span><span class="mono">炸' + (x.zbc || 0) + '</span><span class="yel">' + esc((typeof ind2Canon === 'function') ? ind2Canon(x.hybk || '') : (x.hybk || '')) + '</span></div>';
+      return '<div class="g-row" data-wbbcode="' + esc(x.c) + '">' + wlCb('m5', x.c, x.n) + '<span>' + ((x.lbc || 1) >= 2 ? '<span class="tag tag-r">' + (x.lbc || 1) + '板</span>' : '<span class="tag tag-b">首板</span>') + '</span><span class="mono">' + esc(x.c) + '</span><span><b data-wbbjump="' + esc(x.c) + '" style="cursor:pointer" title="点击打开生命周期工作台诊断该股">' + esc(x.n) + '</b>' + rankBadgeAny(x.c) + ztLimitTag(x) + afStockTagHtml(x.c, x, m5ctx, true) + wbbPickTagHtml(x.c) + m5FeatTagsHtml(x, m5ctx, m5lhb) + '</span><span class="flat">' + fmtFbt(x.fbt) + '</span><span class="mono">炸' + (x.zbc || 0) + '</span><span class="yel">' + esc((typeof dispIndOf === 'function') ? (dispIndOf(x.c, x.hybk || '') || '') : ((typeof ind2Canon === 'function') ? ind2Canon(x.hybk || '') : (x.hybk || ''))) + '</span></div>';
     }).join('');
     return '<div class="grp"><div class="grp-h"><span class="gn">' + esc(dname) + '</span>' +
       /* ★ 2026-10-20（用户要求）：紧跟板块名给「⚠ 风险股 N」—— 放在最前面而不是埋在长串标签后面，
@@ -15747,7 +15812,7 @@ function nodePoolRows(today2, anchorSec){
   return today2.map(function(x){
     var q = NODE.q[x.c] || null, bars = NODE.rows[x.c] || null;
     var hist = nodeHist(bars, x.c, x.n);
-    var isFu = !!(anchorSec && hybkEq(x.hybk, anchorSec));
+    var isFu = !!(anchorSec && secKeyHit(x, anchorSec));   /* ★§434 概念键后家族匹配落空 → 键算后再比 */
     /* 4 维度优先取「涨停池同批字段」（ltsz = 流通市值(元) · hs = 换手率(%) · p = 价格×1000），
        与涨停池同批同源、零额外请求（口径可自证）；涨停池未带该字段时回退 ulist 批量行情。 */
     var cap = (num(x.ltsz) != null) ? num(x.ltsz) : (q ? num(q.f21) : null);
@@ -15985,7 +16050,7 @@ function nodeSigHtml(st, prev2){
   var ctx = { ztMap: ztMap, zbMap: zbMap, pctOf: pctOf, anchorSec: anchorSec,
               anchorNeg: an.neg, anchorPos: an.pos, anchorPct: an.pct, anchorName: an.name };
   var rows = prev2.map(function(x){
-    var isFu = !!(anchorSec && hybkEq(x.hybk, anchorSec));
+    var isFu = !!(anchorSec && secKeyHit(x, anchorSec));   /* ★§434 概念键后家族匹配落空 → 键算后再比 */
     return { code: x.c, name: x.n, sec: dispIndOf(x.c, x.hybk), cls: isFu ? 'fu' : 'new', bars: NODE.rows[x.c] || null };
   });
   var sigs = rows.map(function(r){ return nodeSigOf(r, ctx); });
@@ -17453,7 +17518,7 @@ function m3DingText() {
 
   /* 成分股数：板块榜 f104+f105 代理（零额外请求）。取不到 → null（上层省略该字段） */
   var szMap = null;
-  function secSizeOf(nm) {
+  function secSizeOf(nm, s) {
     try {
       if (szMap === null) {
         szMap = {};
@@ -17466,7 +17531,17 @@ function m3DingText() {
           szMap[tk] = (u || 0) + (d || 0);
         });
       }
-      return (szMap[nm] != null) ? szMap[nm] : null;
+      if (szMap[nm] != null) return szMap[nm];
+      /* ★§437：板块名=主概念名（§434 概念尺）后在东货行业成分表（themeKey(f14) 键）里查不到
+         → 用组成员的东货行业名过同一主题层查（同键域），成分占比段不再整体降级为留白 */
+      var mem = [].concat((s && s.carry) || [], (s && s.fresh) || []);
+      for (var mi = 0; mi < mem.length; mi++) {
+        var hh = (mem[mi] && mem[mi].hybk) ? ((typeof ind2Canon === 'function') ? ind2Canon(mem[mi].hybk) : mem[mi].hybk) : '';
+        if (!hh || hh === '—') continue;
+        var tk2 = (typeof themeKey === 'function') ? themeKey(hh) : hh;
+        if (tk2 && szMap[tk2] != null) return szMap[tk2];
+      }
+      return null;
     } catch (eS) { return null; }
   }
   function chipsOf(s) {
@@ -17491,7 +17566,7 @@ function m3DingText() {
     if (s.tN > 0) {
       t += ' · 续板 ' + (s.carry || []).length + ' / 新板 ' + (s.fresh || []).length;
       var mx = maxLb(s); if (mx) t += ' · 最高 ' + mx + ' 板';
-      var sz = secSizeOf(s.name);
+      var sz = secSizeOf(s.name, s);
       if (sz) t += ' · 成分 ' + sz + ' 只（涨停 ' + (s.tN / sz * 100).toFixed(1) + '%）';
     }
     if (s.avg != null && isFinite(s.avg)) t += ' · 昨池今均 ' + sp(s.avg) + '%';
@@ -17623,7 +17698,7 @@ function poolRiskDingText() {
   sec('跌停池', dt, function (x) {
     return x.name + '(' + ((x.lbc || 1) >= 2 ? x.lbc + '连跌停' : '首跌停') + '·' + fpct(x.zdp) + ')';
   });
-  L.push('口径：行业 = dispIndOf(code, hybk)（§429 同花顺行业优先 · 未映射回落东财二级归一，与 ⑧ 五池明细同一把尺）；组内排序 = 炸板次数 / 连跌停天数降序；数据基准 ' +
+  L.push('口径：行业 = dispIndOf(code, hybk)（§434 同花顺主概念优先 · 缺概念回落同花顺行业 · 未映射回落东财二级归一，与 ⑧ 五池明细同一把尺）；组内排序 = 炸板次数 / 连跌停天数降序；数据基准 ' +
     (D.date ? D.date.slice(4, 6) + '-' + D.date.slice(6, 8) : '—') + ' ' + nowHMS());
   return L.join('\n');
 }
@@ -20521,7 +20596,8 @@ function m73BodyHtml(){
   var f1b = fundBot.map(function(x, i){ return '<tr><td class="mono">' + (i + 1) + '</td><td>' + esc(x.f14) + '</td><td>' + pnum(num(x.f62) / 1e8) + '</td></tr>'; }).join('');
   var f2 = pctTop.map(function(x, i){ return '<tr><td class="mono">' + (i + 1) + '</td><td>' + esc(x.f14) + '</td><td>' + pcts(x.f3 == '-' ? null : x.f3) + '</td></tr>'; }).join('');
   var f2b = pctBot.map(function(x, i){ return '<tr><td class="mono">' + (i + 1) + '</td><td>' + esc(x.f14) + '</td><td>' + pcts(x.f3 == '-' ? null : x.f3) + '</td></tr>'; }).join('');
-  /* 2026-09-22 口径统一：涨停家数榜的名来自涨停池 hybk（4 字缩写）→ 展示前还原为东财二级行业全称 */
+  /* 2026-09-22 口径统一 → ★§434 概念尺：涨停家数榜的键来自 secIndOf（同花顺主概念优先）；
+     概念键 ind2Canon 名录查不到 → 原样透传（无害）；未映射股键仍是东财全称 → ind2Canon 照常还原 */
   var f3 = ztTop.map(function(k, i){ return '<tr><td class="mono">' + (i + 1) + '</td><td>' + esc((typeof ind2Canon === 'function') ? ind2Canon(k) : k) + '</td><td class="up mono">' + zc[k] + '家</td></tr>'; }).join('');
   return ind2NoteHtml() + secTbl('主力资金净流入 TOP10(亿)', f1, why) + secTbl('主力资金净流出 TOP10(亿)', f1b, why) +
     secTbl('板块涨幅 TOP10', f2, why) + secTbl('板块跌幅 TOP10', f2b, why) +
@@ -20633,8 +20709,8 @@ function buildMainline(){
       if(l === 1) firstCnt++; else lbCnt++;
       if(maxLbc >= 3 && l >= 2 && l <= maxLbc - 1) midCnt++;
     });
-    var zb = D.zb.filter(function(x){ return hybkEq(x.hybk, name); }).length;
-    var dt = D.dt.filter(function(x){ return hybkEq(x.hybk, name); }).length;
+    var zb = D.zb.filter(function(x){ return secKeyHit(x, name); }).length;   /* ★§434 键算后再比 */
+    var dt = D.dt.filter(function(x){ return secKeyHit(x, name); }).length;
     var zbrate = (zt + zb) > 0 ? zb / (zt + zb) : null;
     var redRate = (up != null && dn != null && (up + dn) > 0) ? up / (up + dn) : null;
     var amtRank = secAmtRank(name);
@@ -22382,6 +22458,8 @@ function swTradeDates(){
   return ds.sort();
 }
 function swThemeEqRow(row, name){
+  /* ★§434：概念键精确命中优先，themeEq 家族匹配兜底（未映射股行为不变） */
+  try{ if (secKeyHit(row, name)) return true; }catch(eH){ }
   try{ return !!themeEq(ind2C((row && row.hybk) || ''), name); }catch(e){ return false; }
 }
 function swPrevRows(name){
@@ -22928,11 +23006,11 @@ function rotStageInfo(){
   var f62Miss = highSecs.filter(function(x){ return x.f62 == null; }).length +
                 lowSecs.filter(function(x){ return x.f62 == null; }).length;
   if(f62Miss) stageDesc += '（⚠ ' + f62Miss + ' 个板块无资金数据，资金方向判断为近似）';
-  var zbHigh = D.zb.filter(function(x){ return k10Inds.some(function(nn){ return hybkEq(nn, x.hybk); }); }).length;
+  var zbHigh = D.zb.filter(function(x){ return k10Inds.some(function(nn){ return secKeyHit(x, nn); }); }).length;   /* ★§434 */
   var mZb = D.zt.length + D.zb.length ? D.zb.length / (D.zt.length + D.zb.length) : 0;
-  var hiDenom = k10Inds.reduce(function(s, n){ return s + (zc[n] || 0) + D.zb.filter(function(x){ return hybkEq(x.hybk, n); }).length; }, 0);
+  var hiDenom = k10Inds.reduce(function(s, n){ return s + (zc[n] || 0) + D.zb.filter(function(x){ return secKeyHit(x, n); }).length; }, 0);   /* ★§434 */
   var hiZbRate = hiDenom > 0 ? zbHigh / hiDenom : 0;
-  var leaderBroken = D.prev.filter(function(x){ return (x.lbc || 1) >= 3 && k10Inds.some(function(nn){ return hybkEq(nn, x.hybk); }); }).some(function(x){ return !D.zt.some(function(y){ return y.c === x.c; }); });
+  var leaderBroken = D.prev.filter(function(x){ return (x.lbc || 1) >= 3 && k10Inds.some(function(nn){ return secKeyHit(x, nn); }); }).some(function(x){ return !D.zt.some(function(y){ return y.c === x.c; }); });   /* ★§434 */
   var newsSec = newsSectorHits();
   var loNews = lowSecs.reduce(function(s, x){ return s + (newsSec[x.name] || 0); }, 0);
   var hiNews = highSecs.reduce(function(s, x){ return s + (newsSec[x.name] || 0); }, 0);
@@ -30183,7 +30261,7 @@ function w1Score(){
   var fullLadder = gs.some(function(g){ return (g.grade === 'S' || g.grade === 'A') && g.ladder === '完整梯队'; });
   var mls = (D.ml && D.ml.main) ? D.ml.main : [];
   var mlF62 = mls.length ? num(mls[0].f62) : null;
-  var mlZb = mls.length ? D.zb.filter(function(x){ return hybkEq(x.hybk, mls[0].name); }).length : 0;
+  var mlZb = mls.length ? D.zb.filter(function(x){ return secKeyHit(x, mls[0].name); }).length : 0;   /* ★§434 键算后再比 */
   function it(label, cur, v, strongTxt, weakTxt){
     return { label: label, cur: cur, v: v, strongTxt: strongTxt, weakTxt: weakTxt };
   }
@@ -35017,24 +35095,62 @@ function wtFetch(base, pbase) {
     return Promise.all(next).then(function (r2) { return { idxTx: idxTx, zt: zt, dt: dt, zb: zb, prev: prev, prevTx: r2[0] || {}, sectors: (r2[1] || []), base: base, pbase: pbase }; });
   });
 }
+/* ★§437 中军成分取数兜底链（主行业组名=主概念名 §434 概念尺后，行业板块榜 t:2 匹配常落空）：
+   ① wtFindSec 行业板块榜（原链：行业名/未映射名仍命中）
+   ② THM.list 概念板块榜（fs=m:90+t:3，f12=BK 码）精确匹配概念名 → 概念板块成分直取
+   ③ 概念榜无此板块/未就绪 → 组内成员的东货行业名多数派取行业成分代理（note 标注「行业代理」）
+   过滤口径不变：未涨停、涨幅 2~7%、成交额前 3、剔 ST / 北交所。 */
+function wtMidFilter(snap, mem, name) {
+  var list = (mem || []).filter(function (x) {
+    var chg = (snap.mode === 'pre' && x.f17 && x.f18) ? (x.f17 / x.f18 - 1) * 100 : num(x.f3);
+    x.__chg = chg;
+    return chg != null && chg >= 2 && chg <= 7 && chg < wtZtThr(x.f12, x.f14);
+  }).sort(function (a, b) { return (num(b.f6) || 0) - (num(a.f6) || 0); }).slice(0, 3);
+  return { list: list, note: '主行业「' + name + '」成分股中：未涨停且涨幅 2~7%，按成交额取前 ' + list.length + ' 只（剔 ST / 剔北交所 · 数据来自东财板块成分）' };
+}
 function wtMids(snap) {
   /* 中军：主行业（S 级）内未涨停、涨幅 2~7%、成交额前 3 */
   var main = snap.sectors[0];
   if (!main || main.grade !== 'S') return Promise.resolve({ list: [], note: main ? ('主行业仅 ' + main.grade + ' 级（' + main.name + ' ' + main.cnt + ' 家）→ 按策略不做，中军不列') : '无涨停板块' });
-  var sec = wtFindSec(main.name);
-  var name = (sec && sec.f14) ? sec.f14 : main.name;
-  if (!sec) return Promise.resolve({ list: [], note: '板块名匹配不到东财板块榜（hybk 是 4 字缩写：' + main.name + '）→ 无法取成分股' });
   if (typeof loadSecMembers !== 'function') return Promise.resolve({ list: [], note: '本页缺少 loadSecMembers，无法取成分股' });
-  return loadSecMembers(name, sec.f12).then(function (mem) {
-    var list = (mem || []).filter(function (x) {
-      var chg = (snap.mode === 'pre' && x.f17 && x.f18) ? (x.f17 / x.f18 - 1) * 100 : num(x.f3);
-      x.__chg = chg;
-      return chg != null && chg >= 2 && chg <= 7 && chg < wtZtThr(x.f12, x.f14);
-    }).sort(function (a, b) { return (num(b.f6) || 0) - (num(a.f6) || 0); }).slice(0, 3);
-    return { list: list, note: '主行业「' + name + '」成分股中：未涨停且涨幅 2~7%，按成交额取前 ' + list.length + ' 只（剔 ST / 剔北交所 · 数据来自东财板块成分）' };
-  }).catch(function (e) {
-    return { list: [], note: '板块成分股取数失败（' + ((e && e.message) || e) + '）→ 东财 clist 通道可能不可达' };
+  /* ① 行业板块榜（原链） */
+  var sec = wtFindSec(main.name);
+  if (sec) {
+    var name = (sec && sec.f14) ? sec.f14 : main.name;
+    return loadSecMembers(name, sec.f12).then(function (mem) { return wtMidFilter(snap, mem, name); }).catch(function (e) {
+      return { list: [], note: '板块成分股取数失败（' + ((e && e.message) || e) + '）→ 东财 clist 通道可能不可达' };
+    });
+  }
+  /* ② THM 概念板块榜精确匹配（概念名 → BK 码直取成分） */
+  var thmSec = null;
+  try { (THM.list || []).forEach(function (t) { if (!thmSec && t && t.f14 === main.name && t.f12) thmSec = t; }); } catch (eT437) { }
+  if (thmSec) {
+    return loadSecMembers(thmSec.f14, thmSec.f12).then(function (mem) {
+      var out = wtMidFilter(snap, mem, thmSec.f14);
+      out.note = out.note.replace('主行业「', '主概念「');
+      return out;
+    }).catch(function (e) {
+      return { list: [], note: '概念板块成分取数失败（' + ((e && e.message) || e) + '）' };
+    });
+  }
+  /* ③ 行业代理：概念成员的东货行业名多数派 */
+  var indCnt437 = {};
+  (main.rows || []).forEach(function (x) {
+    var h = (typeof ind2Canon === 'function') ? ind2Canon(x.hybk || '') : (x.hybk || '');
+    if (h && h !== '—') indCnt437[h] = (indCnt437[h] || 0) + 1;
   });
+  var indTop = Object.keys(indCnt437).sort(function (a, b) { return indCnt437[b] - indCnt437[a]; })[0];
+  var secP = indTop ? wtFindSec(indTop) : null;
+  if (secP) {
+    return loadSecMembers(secP.f14, secP.f12).then(function (mem) {
+      var out = wtMidFilter(snap, mem, secP.f14);
+      out.note += '（概念「' + main.name + '」无对应东财板块 → 用成员多数行业「' + secP.f14 + '」成分代理）';
+      return out;
+    }).catch(function (e) {
+      return { list: [], note: '行业代理成分取数失败（' + ((e && e.message) || e) + '）' };
+    });
+  }
+  return Promise.resolve({ list: [], note: '板块名匹配不到东财板块榜（主概念「' + main.name + '」无对应板块，概念榜未就绪）→ 无法取成分股' });
 }
 
 /* ---------- 计算（情绪 / 龙头 / 风险 / 建议） ---------- */
@@ -36077,8 +36193,8 @@ function wtBigUpLineHtml(name){
   if(xz && xz.extra && xz.extra.length){
     var xs = xz.extra.slice(0, 4).map(function(o){ return o.n; }).join('、');
     info = '<span class="wt-tc-info" title="' + esc('本行名单＝东财「' + name + '」板块成分股口径（' + (r.n == null ? '—' : r.n) + ' 只）；'
-      + '卡头「涨停 N 家」＝涨停池按 hybk 行业归并的口径。两个集合本就不等：'
-      + xs + ' 已封板，但行业归类不在本板块（大西洋＝通用设备、起帆电缆＝电网设备），只是被该概念板块收录，因此不计入本卡涨停家数。'
+      + '卡头「涨停 N 家」＝§436 合并口径（涨停池主概念归并的本组家数 + 本卡成分中封板但主概念属其他卡的票，名单已并入统一展示）。'
+      + xs + ' 已封板，主概念归属其他板块卡——§436 已并入本卡「涨停股」名单，不再分段。'
       + '同一只票在不同口径下归属不同属正常，不是数据错误。') + '">ⓘ</span>';
   }
   return '<div class="wt-tc-big" title="' + esc(tip) + '"><span class="wt-tc-bgn">🚀 涨&gt;5% ' + numTxt + '</span>'
@@ -39873,9 +39989,22 @@ function wtCorePickHtml() {
    ═══════════════════════════════════════════════════════════════════════════════ */
 /* 纯函数：输入一个板块的涨停池 rows（wtAggSectors 行），输出全部涨停股清单 HTML。
    排序：板位高→低，同板按封板时间早→晚；字段缺失一律留白，不编 0、不造假。 */
-function wtZtStocksHtml(rows) {
+/* __p436 */ function wtZtStocksHtml(rows, extra) {
   if (!rows || !rows.length) return '';
-  var list = rows.slice().sort(function (a, b) {
+  /* ★§436（用户拍板：没必要分段，既然是电力，统一口径放在一起）——撤销 §435 分段：
+     本卡成分中封板但主概念属其他卡的票，直接并入本名单同一排版（名称/代码/板位/封板时间完全同格式）。
+     板位/封板时间从今日涨停池按代码回填（同一份数据源，不编造）；池里找不到 → 该两格如实留白（—）。 */
+  var __ztPool = {};
+  try { (D.zt || []).forEach(function (z0) { var c0 = String(z0.c || '').replace(/^(sh|sz|bj)/i, ''); if (c0) __ztPool[c0] = z0; }); } catch (eP436) { }
+  var merged = rows.slice();
+  (extra || []).forEach(function (o) {
+    var c0 = String(o && o.c || '').replace(/^(sh|sz|bj)/i, '');
+    if (!c0) return;
+    if (merged.some(function (z) { return String(z.c || '').replace(/^(sh|sz|bj)/i, '') === c0; })) return;
+    var z0 = __ztPool[c0] || {};
+    merged.push({ c: (z0.c || o.c), n: (z0.n || o.n), lbc: (z0.lbc != null ? z0.lbc : null), fbt: (z0.fbt != null ? z0.fbt : null), _x436: 1 });
+  });
+  var list = merged.sort(function (a, b) {
     var la = (+a.lbc || 1), lb = (+b.lbc || 1);
     if (lb !== la) return lb - la;
     var fa = (+a.fbt || 999999), fb = (+b.fbt || 999999);
@@ -39884,13 +40013,15 @@ function wtZtStocksHtml(rows) {
   var hi = 0;
   list.forEach(function (z) { var l = (+z.lbc || 1); if (l > hi) hi = l; });
   var h = '<div class="wt-ztstk" title="'
-    + esc('该板块全部涨停个股（共 ' + list.length + ' 只）｜数据源：今日涨停池按行业聚类（wtAggSectors，与卡头涨停家数、梯队分布同源同尺）'
-      + '｜排序：板位高→低、同板按首次封板时间早→晚｜字段（名称/板位/封板时间）取不到时留白，不编造'
+    + esc('该板块全部涨停个股（共 ' + list.length + ' 只，§436 合并口径：涨停池本组 + 本卡成分中封板但主概念属其他卡的票，统一排版不分段）'
+      + '｜数据源：今日涨停池按主概念聚类（wtAggSectors，§434 同花顺概念优先）+ 收盘快照封板判定（与「涨>5%」行「板」标同尺）'
+      + '｜排序：板位高→低、同板按首次封板时间早→晚｜板位/封板时间从涨停池按代码回填，取不到时留白，不编造'
       + '｜仅展示，不参与四指标打分、不发买卖信号、不进钉钉') + '">'
     + '<span class="wt-ztstk-t">🔴 涨停股 ' + list.length + ' 只（全部）</span>';
   list.forEach(function (z) {
     var code = String(z.c || '').replace(/^(sh|sz|bj)/i, '');
     var nm = z.n || code || '—';
+    var xN436 = z._x436 ? '｜本票主概念属其他板块卡，§436 并入本卡统一展示' : '';
     var lbc = (+z.lbc || 1);
     var fbt = (z.fbt != null) ? fmtFbt(z.fbt) : '—';
     var cls = lbc >= 5 ? 'hi' : (lbc >= 3 ? 'mid' : 'lo');
@@ -39898,7 +40029,7 @@ function wtZtStocksHtml(rows) {
     /* ★ 2026-11-21 §342b：涨停股名 → 生命周期台个股诊断（复用全局 data-wbbjump 委托，零新增请求、不改判据）。
        code 已在上行去掉 sh/sz/bj 前缀 → 直接挂；代码取不到时留白不挂（不用名字猜代码）。 */
     h += '<span class="wt-ztstk-i">'
-      + '<b' + (code ? (' data-wbbjump="' + esc(code) + '"') : '') + ' title="' + esc('代码 ' + (code || '—') + (code ? '｜点击打开生命周期工作台个股诊断' : '')) + '">' + esc(nm) + '</b>'
+      + '<b' + (code ? (' data-wbbjump="' + esc(code) + '"') : '') + ' title="' + esc('代码 ' + (code || '—') + (code ? '｜点击打开生命周期工作台个股诊断' : '') + xN436) + '">' + esc(nm) + '</b>'
       + (code ? '<span class="wt-ztstk-c">' + esc(code) + '</span>' : '')
       + badge
       + '<span class="wt-ztstk-f" title="首次封板时间">' + esc(fbt) + '</span>'
@@ -40006,6 +40137,9 @@ function wtMainLineCardsHtml() {
        它们只是被「军工」概念板块收录，hybk 归并后属于机械设备 / 电力设备 —— 补进军工会直接造出错归。
        所以：家数仍走涨停池 hybk 归并（1 家），涨>5% 名单仍走东财板块口径（9 家），两个口径**本就不等**，
        差异只在「🚀 涨>5%」行留一个 ⓘ（悬停解释），正文不并列数字。 */
+    /* ★§436（2026-12-14 用户拍板，推翻 §310b 的「绝不」）：用户看电力卡分段补全后明确「没必要这样分，既然是电力，
+       统一口径放在一起」→ 卡头涨停家数 chip 与「涨停股」名单改为**合并口径**（本组 + 本卡成分封板但主概念属其他卡），
+       名单不再分段（§435 撤销）。成分错归风险用户已知情拍板。七阶段/梯队/晋级率/家数序列仍按涨停池本组口径不变。 */
     if (G.grade) g.grade = G.grade;
     g.secc = G.secc || sg.secc || null;
     g.veto = (G.veto != null) ? G.veto : !!sg.veto;
@@ -40042,10 +40176,25 @@ function wtMainLineCardsHtml() {
     else bTip = '该板块未进入宽度候选集，§280 补取通道也没取到成分股 → 宽度留白（不是「宽度为 0」，也不拿别的板块顶替）';
     var tMax = (g.maxLbc || 0);
     var m10 = (function () { try { return secMaxLbc10d(g.name, tMax); } catch (eM10) { return tMax; } })();
-    /* ★ 2026-11-12 §310b：卡头只印一个数 —— **涨停池 hybk 归并口径**（与家数序列 / 梯队 / 晋级率 / 七阶段同尺）。
-       不并列「收盘封板 M 家」：那个 M 来自东财概念板块成分（军工 408 只含通用设备 / 电网设备），
-       与行业口径不是同一集合，并列只会让复盘更难读；口径差异收在「🚀 涨>5%」行的 ⓘ 里。 */
-    var ztMeta = '涨停 ' + (g.zt || 0) + ' 家';
+    /* ★ 2026-11-12 §310b：卡头只印一个数（原＝涨停池归并口径）。
+       ★§436（用户拍板推翻）：卡头家数改为**合并口径**＝本组 + 本卡成分封板但主概念属其他卡（名单已并入统一展示）；
+       七阶段/梯队/晋级率仍按本组口径。ztExtra436 在此先算，家数与名单共用同一份，两处数字严格相等。 */
+    var ztExtra436 = null;
+    try {
+      var __b436 = (typeof wtUdRowOf === 'function') ? wtUdRowOf(g.name) : null;
+      var __xz436 = __b436 ? wtZtCrossOf(g.name, __b436) : null;
+      if (__xz436 && __xz436.extra && __xz436.extra.length) {
+        ztExtra436 = __xz436.extra.map(function (o) {
+          var __ind = '';
+          try { __ind = dispIndOf(String(o.c || '').replace(/^(sh|sz|bj)/i, ''), '') || ''; } catch (eI436) { }
+          return { c: o.c, n: o.n, f3: o.f3, ind: __ind };
+        });
+      }
+    } catch (eZ436) { ztExtra436 = null; }
+    var ztN436 = (g.zt || 0) + (ztExtra436 ? ztExtra436.length : 0);
+    var ztMeta = (ztExtra436 && ztExtra436.length)
+      ? '<span title="' + esc('§436 合并口径：涨停池本组 ' + (g.zt || 0) + ' 家 + 本卡成分中封板但主概念属其他卡 ' + ztExtra436.length + ' 家 = ' + ztN436 + ' 家（名单已并入下方「涨停股」统一展示，不再分段）。七阶段/梯队/晋级率/家数序列仍按本组口径。') + '">涨停 ' + ztN436 + ' 家</span>'
+      : '涨停 ' + (g.zt || 0) + ' 家';
     var meta = [ztMeta, '10日高 ' + m10 + ' 板' + (m10 !== tMax ? ('（今日 ' + tMax + '）') : '')];
     /* ★ 2026-10-08（用户要求）：备注「昨涨停 N 家」（昨日涨停池 D.prev 同名板块家数，与 7.5B 总表同一把尺）。
        昨日池未就绪 → 留白；N=0 照常标（昨日无涨停 = 新热点信号，缺失 ≠ 0）。 */
@@ -40090,8 +40239,9 @@ function wtMainLineCardsHtml() {
       /* ★ 2026-11-12 §306：风险侧家数（与涨停侧家数并排看，才是这个板块的真实多空） */
       (function () { try { return wtRiskLineHtml(g.name, RKM); } catch (eRK) { return ''; } })() +
       (function () { try { return secEchelonHtml(g.name, g.rows); } catch (eEC) { return ''; } })() +
-      /* ★ 2026-11-16 §335（用户要求）：该板块涨停股票全部列出（g.rows 与卡头家数同源同尺） */
-      (function () { try { return wtZtStocksHtml(g.rows); } catch (eZS) { return ''; } })() +
+      /* ★ 2026-11-16 §335：该板块涨停股票全部列出（g.rows 与卡头家数同源同尺）
+         ★ §436：统一口径不分段 —— extra 在卡头家数处已算好（ztExtra436），直接并入名单统一排版 */
+      (function () { try { return wtZtStocksHtml(g.rows, ztExtra436); } catch (eZS) { return ''; } })() +
       /* ★ 2026-11-29 §389b（用户反馈截图）：卡内「🦁 昨日龙头今日表现」——昨日板块涨停成员按龙头尺标龙1/龙2/…逐只今日涨幅与状态（与上一行紧挨着读） */
       (function () { try { return wtSecPrevLadderHtml(g.name); } catch (eVSL) { return ''; } })() +
       /* ★ 2026-11-05 §264l：三维共振标注行（产业逻辑=人工卡 / 板块共振+资金共振=数据驱动；缺数留白不打空整卡）
@@ -50835,7 +50985,7 @@ function jjBuild(prev, zb, iq, pq, up, dn){
     prevMap[x.c] = x;
     /* ★ 2026-10-09：键过主题层（与 D.ztGroup 同尺）—— isNew 判定（prevDaySec[o.name]）才不会
        把「昨日电池、今日锂电池」误判成新方向。 */
-    var k = themeKey(x.hybk) || '—';
+    var k = secKeyAnyOf(x) || themeKey(x.hybk) || '—';   /* ★§434 概念优先（与 D.ztGroup 同尺） */
     prevDaySec[k] = (prevDaySec[k] || 0) + 1;
   });
   /* ★ 2026-09-29 本地行业表（新浪榜没有 f100 行业字段时的兜底来源）：
@@ -50997,7 +51147,7 @@ function jjBuild(prev, zb, iq, pq, up, dn){
     var need = jjLimitGap(x.c, x.n);
     var c6 = jjClass6(prem, need);
     C[c6.k]++;
-    var row = { code: x.c, name: x.n, sec: themeKey(x.hybk) || '—', lbc: x.lbc || 1, zbc: x.zbc || 0,
+    var row = { code: x.c, name: x.n, sec: secKeyAnyOf(x) || themeKey(x.hybk) || '—', lbc: x.lbc || 1, zbc: x.zbc || 0,   /* ★§434 概念优先 */
       hs: num(x.hs), prem: prem, need: need, c6: c6, amt: a ? a.amt : null };
     rows.push(row); all[x.c] = row;
     if(prem != null){
@@ -51020,7 +51170,7 @@ function jjBuild(prev, zb, iq, pq, up, dn){
   /* 昨日炸板股（§4.4 第四层） */
   var zbRows = (zb || []).map(function(x){
     var a = pq[x.c], prem = a ? a.gap : null;
-    return { code: x.c, name: x.n, sec: themeKey(x.hybk) || '—', prem: prem, c6: jjClass6(prem, jjLimitGap(x.c, x.n)),
+    return { code: x.c, name: x.n, sec: secKeyAnyOf(x) || themeKey(x.hybk) || '—', prem: prem, c6: jjClass6(prem, jjLimitGap(x.c, x.n)),   /* ★§434 概念优先 */
       amt: a ? a.amt : null, zbc: x.zbc || 0 };
   });
   var zbSum = 0, zbN = 0, zbHi = 0;
@@ -54171,20 +54321,32 @@ function buildRecapHTML(spread){
        时序不稳时会整块查不到 → 占比全变"—"，硬指标静默失效） */
     var sec = null;
     (D.secAmt || []).forEach(function(x){ if(x.f14 === k && !sec) sec = x; });
+    /* ★§437：grp 键=主概念名后 f14（东货行业名）匹配常落空 → 用组成员的东货行业名（去重）逐个试，命中标 proxy */
+    if(!sec && grp[k] && grp[k].length){
+      var indSeen437 = {};
+      (grp[k] || []).forEach(function(x437){ var h437 = (typeof ind2Canon === 'function') ? ind2Canon(x437.hybk || '') : (x437.hybk || ''); if(h437 && h437 !== '—') indSeen437[h437] = 1; });
+      Object.keys(indSeen437).some(function(h437){
+        (D.secAmt || []).forEach(function(x437){ if(!sec && x437.f14 === h437) sec = x437; });
+        return !!sec;
+      });
+      if(sec) sec.__proxy437 = true;
+    }
     if(!sec) sec = secByName(k, true) || secByName(k);
     var share = (sec && num(sec.f6) != null && amt) ? num(sec.f6) / 1e8 / amt : null;   /* f6 是"元"，amt 是"亿" → 必须换算（2026-09-20 二次踩坑：shareOf 修了这份没修，导致硬指标段占比爆表） */
-    var it = { name: k, zt: n, share: share, f62: sec ? num(sec.f62) : null, f6: sec ? num(sec.f6) : null };
+    var it = { name: k, zt: n, share: share, f62: sec ? num(sec.f62) : null, f6: sec ? num(sec.f6) : null, proxy: !!(sec && sec.__proxy437) };
     if(n > 5 && share != null && share >= 0.10) pass.push(it);
     else if(n > 5 || (share != null && share >= 0.08)) near.push(it);
   });
   pass.sort(function(a, b){ return b.zt - a.zt; }); near.sort(function(a, b){ return b.zt - a.zt; });
-  var hiPct = function(x){ return x.share == null ? '占比—' : '占比 ' + (x.share * 100).toFixed(1) + '%（成交 ' + yi(x.f6) + '）'; };
+  var hiPct = function(x){ return x.share == null ? '占比—' : '占比 ' + (x.share * 100).toFixed(1) + '%（成交 ' + yi(x.f6) + '）' + (x.proxy ? '·行业代理' : ''); };
   /* ③ 拥挤度瓦解（连续拥挤后无催化 → 退潮，点名放一边） */
   var prevG = {};
   (D.prev || []).forEach(function(x){
-    var k = (typeof ind2Canon === 'function') ? ind2Canon(x.hybk || '其他') : (x.hybk || '其他');
+    var k = '';
+    try { k = secIndOf(x.c, x.hybk || '其他') || ''; } catch (ePG437) { k = ''; }
+    if (!k) k = (typeof ind2Canon === 'function') ? ind2Canon(x.hybk || '其他') : (x.hybk || '其他');
     prevG[k] = (prevG[k] || 0) + 1;
-  });   /* 2026-09-22：昨日池同样按标准二级行业名归并，才能与 grp 对齐 */
+  });   /* ★§437：昨日池键改 secIndOf 概念尺优先（grp 键=ztGroup 主概念名），ind2Canon 仅兜底——否则「昨 N → 今 M」跨尺对比全落空 */
   var collapsed = Object.keys(prevG).filter(function(k){ return prevG[k] >= 4 && (grp[k] || []).length <= Math.ceil(prevG[k] / 4); })
     .sort(function(a, b){ return prevG[b] - prevG[a]; }).slice(0, 3)
     .map(function(k){ return esc(k) + '（昨 ' + prevG[k] + ' → 今 ' + (grp[k] || []).length + ' 家涨停）'; });

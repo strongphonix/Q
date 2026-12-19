@@ -53127,6 +53127,15 @@ function jjTopBind(){
 }
 if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', jjTopBind);
 else jjTopBind();
+/* ★ §461（2026-12-19）：m7_33 启动早渲染 —— #m7_33 的「正在取数」是静态占位符，唯一替换路径是主刷新链
+   尾部 renderM7() 里的 renderM733()；手机端主链要跑完几十个取数步骤（新浪全市场榜 JSONP 兜底 60+ 页），
+   慢或卡时 #m7_33 永远停在 spinner。而非交易日 / 无快照分支（m733Core ②）零取数，可即刻渲染；
+   交易日竞价窗口提前进入 jjEnsure 自动取数，与 jjTick 每秒驱动口径完全一致（状态机幂等、fixed 闸不破）。 */
+(function m733Boot(){
+  function early(){ try{ if($('m7_33')) renderM733(); }catch(e){} }
+  if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function(){ setTimeout(early, 300); });
+  else setTimeout(early, 300);
+})();
 
 
 /* ================= 启动 ================= */
